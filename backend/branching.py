@@ -39,6 +39,7 @@ BYPASS_OPTION = "all_branches"
 DIRECT_MODELS = (
     models.Student, models.Group, models.Payment, models.Expense, models.Lead,
     models.Computer, models.ComputerRental, models.FinanceAccount, models.FinanceTransaction,
+    models.CallActivity,
 )
 
 
@@ -180,14 +181,11 @@ def _apply_branch_scope(state):
             ),
             include_aliases=True,
         ),
-        with_loader_criteria(
-            models.CallActivity,
-            lambda cls: cls.user_id.in_(
-                select(models.User.id).where(or_(models.User.branch_id == b, models.User.branch_id.is_(None)))
-            ),
-            include_aliases=True,
-        ),
     ]
+    # Audit: shu filial yozuvlari + umumiy obyektlar auditi (NULL — dars, tarif, bayram ...)
+    opts.append(with_loader_criteria(
+        models.AuditLog, lambda cls: or_(cls.branch_id == b, cls.branch_id.is_(None)), include_aliases=True,
+    ))
     # Talabaga bog'liq jadvallar — talaba filiali bo'yicha
     for m in _STUDENT_CHILD_MODELS:
         opts.append(with_loader_criteria(
@@ -217,17 +215,6 @@ def _apply_branch_scope(state):
             ),
             include_aliases=True,
         ),
-        # Audit — shu filial xodimlari va global xodimlar amallari
-        with_loader_criteria(
-            models.AuditLog,
-            lambda cls: or_(
-                cls.changed_by_id.is_(None),
-                cls.changed_by_id.in_(
-                    select(models.User.id).where(or_(models.User.branch_id == b, models.User.branch_id.is_(None)))
-                ),
-            ),
-            include_aliases=True,
-        ),
     ]
     state.statement = state.statement.options(*opts)
 
@@ -246,7 +233,69 @@ _PRIORITY = {
     models.Lead: 1, models.Expense: 1,
     models.Payment: 2, models.ComputerRental: 2,
     models.FinanceTransaction: 3,
+    models.CallActivity: 4,
 }
+
+# Umumiy obyektlar auditi — branch_id NULL, hamma filialga ko'rinadi (filial ma'lumoti emas)
+GLOBAL_AUDIT_TYPES = frozenset({
+    "tariff", "holiday", "lesson", "parent_release_config", "event", "branch", "course",
+    "lead_stage", "lead_source", "discipline_code", "expense_category", "finance_setting",
+})
+
+# Audit / qo'ng'iroq yozuvi qaysi obyekt haqida bo'lsa — o'sha obyekt filiali
+_ENTITY_MODELS = {
+    "student": models.Student, "payment": models.Payment, "finance_tx": models.FinanceTransaction,
+    "expense": models.Expense, "group": models.Group, "lead": models.Lead,
+    "computer": models.Computer, "computer_rental": models.ComputerRental,
+    "student_visit": models.StudentVisit, "student_vacation": models.StudentVacation,
+    "special_discount": models.SpecialDiscount, "member_tariff": models.GroupStudent,
+    "coin": models.CoinTransaction, "teacher_feedback": models.TeacherFeedback, "grade": models.Grade,
+    "payment_note": models.PaymentNote, "certificate": models.Certificate,
+    "group_certificate": models.GroupCertificate, "finance_account": models.FinanceAccount,
+    "user": models.User, "user_salary": models.User, "salary_override": models.User,
+    "staff_warning": models.StaffWarning, "homework": models.Homework,
+}
+
+
+def _row_branch(session: Session, model, pk) -> Optional[int]:
+    """Yozuvning filiali: o'z branch_id'si, bo'lmasa talaba / guruh / xodim orqali."""
+    if pk is None:
+        return None
+    if hasattr(model, "branch_id"):
+        return parent_branch(session, model, pk)
+    for fk, parent in (("student_id", models.Student), ("group_id", models.Group), ("staff_id", models.User)):
+        if hasattr(model, fk):
+            with session.no_autoflush:
+                ref = session.execute(
+                    select(getattr(model, fk)).where(model.id == pk).execution_options(**{BYPASS_OPTION: True})
+                ).scalar()
+            b = parent_branch(session, parent, ref)
+            if b is not None:
+                return b
+    return None
+
+
+def entity_branch(session: Session, entity_type: Optional[str], entity_id) -> Optional[int]:
+    if entity_id is None:
+        return None
+    if entity_type == "parent":
+        # Ota-ona — birinchi farzandining filiali
+        with session.no_autoflush:
+            sid = session.execute(
+                select(models.ParentChild.student_id).where(models.ParentChild.parent_id == entity_id)
+                .order_by(models.ParentChild.id).limit(1).execution_options(**{BYPASS_OPTION: True})
+            ).scalar()
+        return parent_branch(session, models.Student, sid)
+    if entity_type == "minar_account":
+        from .minar.models import MinarAccount
+        with session.no_autoflush:
+            sid = session.execute(
+                select(MinarAccount.student_id).where(MinarAccount.id == entity_id)
+                .execution_options(**{BYPASS_OPTION: True})
+            ).scalar()
+        return parent_branch(session, models.Student, sid)
+    model = _ENTITY_MODELS.get(entity_type or "")
+    return _row_branch(session, model, entity_id) if model is not None else None
 
 # model → [(relationship atributi | None, FK atributi, ota model)]
 _PARENTS = {
@@ -302,6 +351,13 @@ def _only_active_branch(session: Session) -> Optional[int]:
 @event.listens_for(Session, "before_flush")
 def _assign_branch(session, flush_context, instances):
     ctx = session.info.get(INFO_KEY)
+    for obj in [o for o in session.new if isinstance(o, models.AuditLog)]:
+        if obj.branch_id is None:
+            # Obyekt filiali → joriy filial → NULL (umumiy, faqat "Barcha filiallar"da)
+            b = entity_branch(session, obj.entity_type, obj.entity_id) or (ctx or {}).get("branch_id")
+            if b is None and obj.entity_type not in GLOBAL_AUDIT_TYPES:
+                b = _only_active_branch(session) or default_branch_id(session)
+            obj.branch_id = b
     pending = [o for o in session.new if type(o) in _PRIORITY or isinstance(o, models.User)]
     if not pending:
         return
@@ -319,6 +375,8 @@ def _assign_branch(session, flush_context, instances):
                 obj.branch_id = ctx["branch_id"]
             continue
         derived = obj.branch_id
+        if derived is None and isinstance(obj, models.CallActivity):
+            derived = entity_branch(session, obj.entity_type, obj.entity_id)
         if derived is None:
             for rel, fk, model in _PARENTS.get(type(obj), ()):
                 derived = _parent_branch(session, obj, rel, fk, model)

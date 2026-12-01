@@ -145,3 +145,32 @@ def test_move_lead_between_branches(client, db, two):
     assert lead.branch_id == two["tash"]
     assert client.post(f"/leads/{lead.id}/branch", json={"branch_id": two["main"]},
                        headers=_auth(T["tadmin"])).status_code == 403
+
+
+def test_audit_and_activity_isolated(client, db, two):
+    """Bosh admin ("Barcha filiallar") asosiy filialda amal qilsa — audit va qo'ng'iroq
+    yozuvi asosiy filialga yoziladi, Toshkent xodimi ularni ko'rmaydi."""
+    from backend.models import AuditLog, CallActivity
+    T = two["tok"]
+    r = client.post("/payments", json={"student_id": two["sm"].id, "group_id": two["gm"].id, "amount": 400000,
+                                       "month": 1, "year": 2026, "method": "cash"}, headers=_auth(T["boss"]))
+    assert r.status_code == 201, r.text
+    pid = r.json()["id"]
+    log = db.query(AuditLog).filter(AuditLog.entity_type == "payment", AuditLog.entity_id == pid).one()
+    assert log.branch_id == two["main"]
+    act = CallActivity(user_id=two["boss"].id, entity_type="student", entity_id=two["sm"].id, outcome="answered")
+    db.add(act); db.commit()
+    assert act.branch_id == two["main"]
+
+    for path in ("/audit-logs", "/finance/audit", "/activities"):
+        r = client.get(path, headers=_auth(T["tadmin"]))
+        assert r.status_code in (200, 403), (path, r.text)
+        if r.status_code == 200:
+            assert "Main Talaba" not in r.text, path
+    data = client.get("/audit-logs", headers=_auth(T["tadmin"])).json()
+    items = data if isinstance(data, list) else data.get("items", [])
+    assert all(not (i.get("entity_type") == "payment" and i.get("entity_id") == pid) for i in items)
+    # Asosiy filial ko'rinishida — bor
+    data = client.get("/audit-logs", headers=_auth(T["boss"], two["main"])).json()
+    items = data if isinstance(data, list) else data.get("items", [])
+    assert any(i.get("entity_type") == "payment" and i.get("entity_id") == pid for i in items)

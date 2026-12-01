@@ -51,7 +51,7 @@ const FinAccounts = lazy(() => import('./components/finance/FinAccounts'))
 const FinReports = lazy(() => import('./components/finance/FinReports'))
 const FinHistory = lazy(() => import('./components/finance/FinHistory'))
 import { fetchMe, login as apiLogin, setToken, getBranchId, setBranchId } from './api'
-import { NAV_GROUPS, flatNav, hasPerm } from './constants/nav'
+import { BOT_PAGES, NAV_GROUPS, flatNav, hasPerm } from './constants/nav'
 
 function readHash() {
   const raw = window.location.hash.replace('#', '').trim()
@@ -225,7 +225,8 @@ function App() {
   // xato holatda qolish o'rniga, rolga mos boshlang'ich sahifaga qaytaradi.
   useEffect(() => {
     if (!currentUser) return
-    if (!pageAllowedForRole(activePage, currentUser.role, currentUser.finance_permissions)) {
+    if (!pageAllowedForRole(activePage, currentUser.role, currentUser.finance_permissions)
+        || (currentUser.branch_is_default === false && BOT_PAGES.includes(activePage))) {
       handleNavigate(defaultPage(currentUser))
     }
   }, [currentUser, activePage])

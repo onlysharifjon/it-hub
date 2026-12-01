@@ -3,7 +3,7 @@ import BrandLogo from './ui/BrandLogo'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faChevronDown, faAnglesLeft, faAnglesRight, faHeadset } from '@fortawesome/free-solid-svg-icons'
 import { fetchFeedbackNewCount } from '../api'
-import { navForRole, groupIdForPage } from '../constants/nav'
+import { navForRole, hideBotPages, groupIdForPage } from '../constants/nav'
 import { ROLE_LABELS } from '../constants/domain'
 import useFocusTrap from './ui/useFocusTrap'
 
@@ -25,7 +25,7 @@ function Sidebar({
   useFocusTrap(isOpen, sidebarRef, onClose)
   const role = currentUser?.role
   const perms = currentUser?.finance_permissions
-  const groups = navForRole(role, perms)
+  const groups = hideBotPages(navForRole(role, perms), currentUser)
 
   // Yig'ilgan guruhlar — brauzerda eslab qolinadi
   const [collapsed, setCollapsed] = useState(() => {

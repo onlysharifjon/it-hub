@@ -149,6 +149,17 @@ export function hasPerm(perms, perm) {
 }
 
 /** Rolga (va moliya huquqlariga) ko'rinadigan guruh/elementlar (bo'sh guruhlar tushib qoladi). */
+/** Telegram bot sahifalari — bot faqat asosiy filialga ulangan. */
+export const BOT_PAGES = ['bot_admin', 'chatbot']
+
+/** Asosiy bo'lmagan filial xodimi (branch_is_default === false) bot sahifalarini ko'rmaydi. */
+export function hideBotPages(groups, user) {
+  if (user?.branch_is_default !== false) return groups
+  return groups
+    .map(g => ({ ...g, items: g.items.filter(i => !BOT_PAGES.includes(i.key)) }))
+    .filter(g => g.items.length > 0)
+}
+
 export function navForRole(role, perms = []) {
   return NAV_GROUPS
     .map(g => ({ ...g, items: g.items.filter(i => i.roles.includes(role) && hasPerm(perms, i.perm)) }))

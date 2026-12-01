@@ -478,6 +478,23 @@ def require_hunter(user: models.User = Depends(require_auth)) -> models.User:
     return user
 
 
+def _bot_branch_guard(user: models.User) -> None:
+    """Telegram bot (alohida bot bazasi) filial bo'yicha ajratilmagan — u asosiy
+    filialniki. Boshqa filial xodimlari bot chatlari/xodimlarini ko'rmasin."""
+    if user.branch_id is not None and not (user.branch and user.branch.is_default):
+        raise HTTPException(status_code=403, detail="Telegram bot faqat asosiy filialga ulangan")
+
+
+def require_bot_admin(user: models.User = Depends(require_admin)) -> models.User:
+    _bot_branch_guard(user)
+    return user
+
+
+def require_bot_hunter(user: models.User = Depends(require_hunter)) -> models.User:
+    _bot_branch_guard(user)
+    return user
+
+
 def require_call_center(user: models.User = Depends(require_auth)) -> models.User:
     if user.role not in (UserRole.call_center.value, UserRole.hunter.value, UserRole.admin.value):
         raise HTTPException(status_code=403, detail="Bu amal faqat call_center/hunter/admin uchun")
@@ -9723,7 +9740,7 @@ def _bot_employee_read(e: bot_client.BotEmployee) -> schemas.BotEmployeeRead:
 
 
 @app.get("/bot/employees", response_model=List[schemas.BotEmployeeRead])
-def list_bot_employees(actor: models.User = Depends(require_admin)):
+def list_bot_employees(actor: models.User = Depends(require_bot_admin)):
     db = bot_client.BotSessionLocal()
     try:
         employees = (
@@ -9739,7 +9756,7 @@ def list_bot_employees(actor: models.User = Depends(require_admin)):
 
 @app.get("/bot/chats", response_model=List[schemas.BotChatRead])
 def list_bot_chats(search: Optional[str] = Query(None), db: Session = Depends(get_db),
-                    actor: models.User = Depends(require_hunter)):
+                    actor: models.User = Depends(require_bot_hunter)):
     """Bot orqali xabar almashilgan barcha suhbatlar — oxirgi xabar bilan, Chatbot inbox uchun."""
     bdb = bot_client.BotSessionLocal()
     try:
@@ -9801,7 +9818,7 @@ def list_bot_chats(search: Optional[str] = Query(None), db: Session = Depends(ge
 
 @app.get("/bot/chats/{chat_id}/messages", response_model=List[schemas.BotMessageRead])
 def list_bot_chat_messages(chat_id: int, page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
-                            actor: models.User = Depends(require_hunter)):
+                            actor: models.User = Depends(require_bot_hunter)):
     """Bitta suhbatning xabarlar tarixi (eskidan yangiga qarab)."""
     bdb = bot_client.BotSessionLocal()
     try:
@@ -9818,7 +9835,7 @@ def list_bot_chat_messages(chat_id: int, page: int = Query(1, ge=1), page_size: 
 
 
 @app.get("/bot/roles", response_model=List[schemas.BotRoleRead])
-def list_bot_roles(actor: models.User = Depends(require_admin)):
+def list_bot_roles(actor: models.User = Depends(require_bot_admin)):
     db = bot_client.BotSessionLocal()
     try:
         return db.query(bot_client.BotRole).order_by(bot_client.BotRole.name).all()
@@ -9827,7 +9844,7 @@ def list_bot_roles(actor: models.User = Depends(require_admin)):
 
 
 @app.post("/bot/roles", response_model=schemas.BotRoleRead, status_code=201)
-def create_bot_role(payload: schemas.BotRoleCreate, actor: models.User = Depends(require_admin)):
+def create_bot_role(payload: schemas.BotRoleCreate, actor: models.User = Depends(require_bot_admin)):
     db = bot_client.BotSessionLocal()
     try:
         existing = db.query(bot_client.BotRole).filter(bot_client.BotRole.name == payload.name).first()
@@ -9843,7 +9860,7 @@ def create_bot_role(payload: schemas.BotRoleCreate, actor: models.User = Depends
 
 
 @app.patch("/bot/roles/{role_id}/toggle", response_model=schemas.BotRoleRead)
-def toggle_bot_role(role_id: int, actor: models.User = Depends(require_admin)):
+def toggle_bot_role(role_id: int, actor: models.User = Depends(require_bot_admin)):
     db = bot_client.BotSessionLocal()
     try:
         role = db.get(bot_client.BotRole, role_id)
@@ -9859,7 +9876,7 @@ def toggle_bot_role(role_id: int, actor: models.User = Depends(require_admin)):
 
 @app.post("/bot/employees/{employee_id}/role", response_model=schemas.BotEmployeeRead)
 def set_bot_employee_role(
-    employee_id: int, payload: schemas.BotEmployeeRoleSet, actor: models.User = Depends(require_admin),
+    employee_id: int, payload: schemas.BotEmployeeRoleSet, actor: models.User = Depends(require_bot_admin),
 ):
     db = bot_client.BotSessionLocal()
     try:
@@ -9897,7 +9914,7 @@ def set_bot_employee_role(
 
 @app.post("/bot/employees/{employee_id}/admin", response_model=schemas.BotEmployeeRead)
 def set_bot_employee_admin(
-    employee_id: int, payload: schemas.BotEmployeeAdminSet, actor: models.User = Depends(require_admin),
+    employee_id: int, payload: schemas.BotEmployeeAdminSet, actor: models.User = Depends(require_bot_admin),
 ):
     db = bot_client.BotSessionLocal()
     try:
@@ -9933,7 +9950,7 @@ def set_bot_employee_admin(
 
 
 @app.get("/bot/settings/{key}", response_model=schemas.BotSettingValue)
-def get_bot_setting(key: str, actor: models.User = Depends(require_admin)):
+def get_bot_setting(key: str, actor: models.User = Depends(require_bot_admin)):
     db = bot_client.BotSessionLocal()
     try:
         setting = db.query(bot_client.BotSetting).filter(bot_client.BotSetting.key == key).first()
@@ -9943,7 +9960,7 @@ def get_bot_setting(key: str, actor: models.User = Depends(require_admin)):
 
 
 @app.put("/bot/settings/{key}", response_model=schemas.BotSettingValue)
-def set_bot_setting(key: str, payload: schemas.BotSettingValue, actor: models.User = Depends(require_admin)):
+def set_bot_setting(key: str, payload: schemas.BotSettingValue, actor: models.User = Depends(require_bot_admin)):
     db = bot_client.BotSessionLocal()
     try:
         setting = db.query(bot_client.BotSetting).filter(bot_client.BotSetting.key == key).first()
@@ -9959,7 +9976,7 @@ def set_bot_setting(key: str, payload: schemas.BotSettingValue, actor: models.Us
 
 
 @app.post("/bot/investor/send-now")
-def investor_send_daily_stats_now(actor: models.User = Depends(require_admin)):
+def investor_send_daily_stats_now(actor: models.User = Depends(require_bot_admin)):
     """Kunlik statistikani darhol investorlar guruhiga yuboradi (sinov/qo'lda yuborish uchun)."""
     chat_id = _investor_setting("investor_chat_id")
     if not chat_id:
@@ -9972,7 +9989,7 @@ def investor_send_daily_stats_now(actor: models.User = Depends(require_admin)):
 
 
 @app.post("/bot/invite-links", response_model=schemas.BotInviteLinkRead, status_code=201)
-def create_bot_invite_link(payload: schemas.BotInviteLinkCreate, actor: models.User = Depends(require_admin)):
+def create_bot_invite_link(payload: schemas.BotInviteLinkCreate, actor: models.User = Depends(require_bot_admin)):
     if not TELEGRAM_BOT_TOKEN:
         raise HTTPException(status_code=400, detail="TELEGRAM_BOT_TOKEN sozlanmagan")
     db = bot_client.BotSessionLocal()

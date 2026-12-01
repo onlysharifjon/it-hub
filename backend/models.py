@@ -89,6 +89,10 @@ class User(Base):
     def branch_name(self):
         return self.branch.name if self.branch else None
 
+    @property
+    def branch_is_default(self):
+        return self.branch.is_default if self.branch else None
+
 
 class Lesson(Base):
     __tablename__ = "lessons"
@@ -115,6 +119,7 @@ class AuditLog(Base):
     __tablename__ = "audit_logs"
 
     id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=True, index=True)  # NULL = umumiy (tarif, dars ...)
     entity_type = Column(String(50), nullable=False)
     entity_id = Column(Integer, nullable=True)
     action = Column(String(50), nullable=False)
@@ -1147,6 +1152,7 @@ class CallActivity(Base):
     __tablename__ = "call_activities"
 
     id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     entity_type = Column(String(16), nullable=False, index=True)      # lead | student
     entity_id = Column(Integer, nullable=False, index=True)

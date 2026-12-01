@@ -39,6 +39,7 @@ class UserRead(BaseModel):
     finance_permissions: List[str] = []   # Moliya bo'limi huquqlari (admin — hammasi)
     branch_id: Optional[int] = None        # NULL = barcha filiallar
     branch_name: Optional[str] = None
+    branch_is_default: Optional[bool] = None   # False — asosiy bo'lmagan filial (Telegram bot yopiq)
 
     # /uploads faqat imzoli havola bilan ochiladi (backend/uploads_sign.py)
     @validator("avatar")
