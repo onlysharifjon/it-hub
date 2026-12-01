@@ -15,6 +15,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons'
 import {
   fetchLeads, createLead, updateLead, checkLeadPhone, addLeadNote, convertLead, moveLeadStage, deleteLead,
+  fetchBranches, moveLeadBranch,
   fetchLeadStages, createLeadStage, updateLeadStage, reorderLeadStages, deleteLeadStage,
   fetchLeadSources, fetchLeadActivities, fetchLeadAnalytics, fetchCommentStats,
   fetchReminders, createReminder, updateReminder, deleteReminder,
@@ -695,6 +696,7 @@ export default function Leads({ currentUser }) {
           onEdit={openEdit}
           onNote={handleAddNote}
           onConvert={setConvertFor}
+          onBranchMoved={() => { setDrawer(null); reload() }}
           onDelete={() => handleDelete(drawer)} />
       )}
 
@@ -944,10 +946,41 @@ function ListView({ leads, stages, canSeeOwner, canDelete, canEdit, onOpen, onEd
   )
 }
 
+// ── Lidni boshqa filialga o'tkazish (faqat bosh admin, 2+ filial bo'lsa) ─────
+function LeadBranchMove({ lead, currentUser, onMoved }) {
+  const isGlobalAdmin = currentUser?.role === 'admin' && currentUser?.branch_id == null
+  const [branches, setBranches] = useState([])
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!isGlobalAdmin) return
+    fetchBranches().then(list => setBranches(list.filter(b => b.is_active))).catch(() => {})
+  }, [isGlobalAdmin])
+  if (!isGlobalAdmin || branches.length < 2 || lead.branch_id == null) return null
+  async function move(e) {
+    const id = Number(e.target.value)
+    if (!id || id === lead.branch_id) return
+    const b = branches.find(x => x.id === id)
+    setBusy(true)
+    try {
+      await moveLeadBranch(lead.id, id)
+      toast.success(`Lid "${b?.name}" filialiga o'tkazildi`)
+      onMoved?.()
+    } catch (err) { toast.error(err.message || 'Xato') }
+    finally { setBusy(false) }
+  }
+  return (
+    <label className="topbar-branch" title="Lid filiali (boshqa filialga o'tkazish)">
+      <select aria-label="Lid filiali" value={String(lead.branch_id)} onChange={move} disabled={busy}>
+        {branches.map(b => <option key={b.id} value={String(b.id)}>{b.name}</option>)}
+      </select>
+    </label>
+  )
+}
+
 // ── Lead detail drawer with timeline ───────────────────────────────────────
 export function LeadDrawer({ lead, stages, activities, canMove, canDelete, canConvert,
   currentUser, onClose, onMove, onClaim, onRelease, onDelete, onEdit, onNote, onConvert,
-  allowNote }) {
+  allowNote, onBranchMoved }) {
   // Tree kabi tahlil ekranlarida bosqichni o'zgartirish o'chirilgan (ko'rsatkichlar
   // ko'z oldida o'zgarib ketmasin), lekin izoh qoldirish baribir kerak.
   const canNote = allowNote ?? canMove
@@ -1034,6 +1067,7 @@ export function LeadDrawer({ lead, stages, activities, canMove, canDelete, canCo
           <h3>Lid kartasi</h3>
           <span style={{ flex: 1 }} />
           {canMove && <button className="btn-icon" title="Tahrirlash" aria-label="Lidni tahrirlash" onClick={() => onEdit(lead)}><FontAwesomeIcon icon={faPen} /></button>}
+          {onBranchMoved && <LeadBranchMove lead={lead} currentUser={currentUser} onMoved={onBranchMoved} />}
           {canDelete && <button className="btn-icon danger" title="O'chirish" aria-label="Lidni o'chirish" onClick={onDelete}><FontAwesomeIcon icon={faTrash} /></button>}
           <button className="modal-close" aria-label="Yopish" onClick={onClose}><FontAwesomeIcon icon={faXmark} /></button>
         </div>

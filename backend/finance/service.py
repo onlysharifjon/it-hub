@@ -26,7 +26,7 @@ from typing import Optional
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from .. import models, tz
+from .. import branching, models, tz
 from ..models import UserRole
 
 ZERO = Decimal("0")
@@ -79,27 +79,37 @@ def get_int_setting(db: Session, key: str) -> int:
         return int(SETTINGS_DEFAULTS[key])
 
 
-def ensure_system_rows(db: Session) -> None:
-    """Tizim hisoblari va standart kategoriyalar (migratsiya ham yaratadi —
-    bu yerda faqat yo'q bo'lsa, masalan test bazasida)."""
-    have = {a.code for a in db.query(models.FinanceAccount.code).filter(models.FinanceAccount.code.isnot(None))}
+def ensure_system_rows(db: Session, branch_id: Optional[int] = None) -> None:
+    """Tizim hisoblari (har filialda o'zining "Asosiy kassa" va "Onlayn" hisobi) va
+    standart kategoriyalar (migratsiya ham yaratadi — bu yerda faqat yo'q bo'lsa)."""
+    b = branching.resolve_branch_id(db, branch_id)
+    have = {a.code for a in db.query(models.FinanceAccount.code).filter(
+        models.FinanceAccount.code.isnot(None), models.FinanceAccount.branch_id == b,
+    ).execution_options(all_branches=True)}
     if MAIN_CASH not in have:
         db.add(models.FinanceAccount(name="Asosiy kassa", kind="cash", currency="UZS", code=MAIN_CASH,
-                                     opening_balance=ZERO, balance=ZERO))
+                                     opening_balance=ZERO, balance=ZERO, branch_id=b))
     if ONLINE not in have:
         db.add(models.FinanceAccount(name="Onlayn to'lovlar (Payme/Click/Uzum)", kind="online",
-                                     currency="UZS", code=ONLINE, opening_balance=ZERO, balance=ZERO))
+                                     currency="UZS", code=ONLINE, opening_balance=ZERO, balance=ZERO, branch_id=b))
     if not db.query(models.ExpenseCategory.id).first():
         for name, code in DEFAULT_CATEGORIES:
             db.add(models.ExpenseCategory(name=name, code=code))
     db.flush()
 
 
-def system_account(db: Session, code: str) -> models.FinanceAccount:
-    acc = db.query(models.FinanceAccount).filter(models.FinanceAccount.code == code).first()
+def system_account(db: Session, code: str, branch_id: Optional[int] = None) -> models.FinanceAccount:
+    """Filialning tizim hisobi (aniq berilgan → joriy → asosiy filial)."""
+    b = branching.resolve_branch_id(db, branch_id)
+
+    def _find():
+        return (db.query(models.FinanceAccount)
+                .filter(models.FinanceAccount.code == code, models.FinanceAccount.branch_id == b)
+                .execution_options(all_branches=True).first())
+    acc = _find()
     if acc is None:
-        ensure_system_rows(db)
-        acc = db.query(models.FinanceAccount).filter(models.FinanceAccount.code == code).first()
+        ensure_system_rows(db, b)
+        acc = _find()
     return acc
 
 
@@ -554,24 +564,27 @@ def _mirror(db: Session, actor, **fields) -> models.FinanceTransaction:
     return tx
 
 
-def _default_account_for(db: Session, method: str) -> models.FinanceAccount:
+def _default_account_for(db: Session, method: str, branch_id: Optional[int] = None) -> models.FinanceAccount:
     """Hisob tanlanmagan bo'lsa: naqd — "Asosiy kassa"; karta — birinchi faol
     karta (yo'q bo'lsa bank) hisobi; bank o'tkazmasi — birinchi faol bank hisobi.
     Mos hisob ochilmagan bo'lsa — "Asosiy kassa"."""
+    b = branching.resolve_branch_id(db, branch_id)
     kinds = {"card": ("card", "bank"), "bank_transfer": ("bank",)}.get(method, ())
     for kind in kinds:
         acc = (db.query(models.FinanceAccount)
                .filter(models.FinanceAccount.kind == kind, models.FinanceAccount.is_active == True,  # noqa: E712
-                       models.FinanceAccount.currency == "UZS")
+                       models.FinanceAccount.currency == "UZS", models.FinanceAccount.branch_id == b)
+               .execution_options(all_branches=True)
                .order_by(models.FinanceAccount.id).first())
         if acc:
             return acc
-    return system_account(db, MAIN_CASH)
+    return system_account(db, MAIN_CASH, b)
 
 
 def on_legacy_payment_created(db: Session, p: models.Payment, actor: models.User,
                               method: Optional[str] = None, account_id: Optional[int] = None) -> models.FinanceTransaction:
-    acc = _account(db, account_id) if account_id else _default_account_for(db, method or "cash")
+    branch_id = p.branch_id or branching.parent_branch(db, models.Group, p.group_id)
+    acc = _account(db, account_id) if account_id else _default_account_for(db, method or "cash", branch_id)
     if acc.currency != "UZS":
         raise HTTPException(400, "To'lovlar sahifasidan faqat so'mdagi hisobga to'lov qabul qilinadi")
     amount = q2(p.amount)
@@ -634,7 +647,7 @@ def legacy_correction(db: Session, tx: Optional[models.FinanceTransaction], delt
 
 
 def on_legacy_expense_created(db: Session, e: models.Expense, actor: models.User) -> models.FinanceTransaction:
-    acc = system_account(db, MAIN_CASH)
+    acc = system_account(db, MAIN_CASH, e.branch_id)
     cat = category_by_code(db, "salary" if e.category == "salary" else "other")
     amount = q2(e.amount)
     staff = db.query(models.User).filter(models.User.id == e.staff_id).first() if e.staff_id else None
@@ -650,12 +663,12 @@ def on_legacy_expense_created(db: Session, e: models.Expense, actor: models.User
 def on_online_payment_performed(db: Session, inv, txn) -> None:
     """Payme/Click/Uzum `perform` dan keyin: provayder tasdiqlagan Payment
     qatorlari jurnalga "bank tasdiqlagan" kirim sifatida yoziladi."""
-    acc = system_account(db, ONLINE)
     db.flush()
     rows = db.query(models.Payment).filter(models.Payment.parent_invoice_id == inv.id).all()
     for p in rows:
         if tx_for_payment(db, p.id):
             continue
+        acc = system_account(db, ONLINE, p.branch_id)  # to'lov qaysi filial guruhiga — o'sha filial hisobi
         amount = q2(p.amount)
         _mirror(
             db, None, kind="income", amount=amount, currency="UZS", amount_uzs=amount,

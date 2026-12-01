@@ -4,11 +4,12 @@ import { toast } from 'react-hot-toast'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import {
   faUserShield, faPlus, faLock, faLockOpen,
-  faPen, faSearch, faXmark, faTrash, faPaperPlane, faKey,
+  faPen, faSearch, faXmark, faTrash, faPaperPlane, faKey, faBuilding,
 } from '@fortawesome/free-solid-svg-icons'
 import PermissionsModal from './finance/PermissionsModal'
 import {
   fetchUsers, createUser, updateUser, blockUser, unblockUser, deleteUserPermanent, broadcastToStaff,
+  fetchBranches, getBranchId,
 } from '../api'
 import Badge from './ui/Badge'
 import DataTable, { RowActions } from './ui/DataTable'
@@ -19,10 +20,14 @@ function StatusBadge({ user }) {
   return <Badge variant={variant} size="sm">{label}</Badge>
 }
 
-const emptyForm = { username: '', full_name: '', password: '', role: 'teacher', expires_at: '', telegram_chat_id: '', salary_exempt: false }
+// branch: 'all' — barcha filiallar (global xodim), aks holda filial id'si (satr)
+const emptyForm = { username: '', full_name: '', password: '', role: 'teacher', expires_at: '', telegram_chat_id: '', salary_exempt: false, branch: 'all' }
 
-export default function Users() {
+export default function Users({ currentUser }) {
   const [users, setUsers] = useState([])
+  const [branches, setBranches] = useState([])
+  // Faqat bosh admin (hech bir filialga biriktirilmagan) xodim filialini tanlaydi
+  const isGlobal = currentUser ? currentUser.branch_id == null : false
   const [loading, setLoading] = useState(false)
   const [search, setSearch] = useState('')
 
@@ -69,6 +74,7 @@ export default function Users() {
   }
 
   useEffect(() => { load() }, [])
+  useEffect(() => { fetchBranches().then(setBranches).catch(() => setBranches([])) }, [])
 
   async function load() {
     setLoading(true)
@@ -81,7 +87,8 @@ export default function Users() {
   }
 
   function openCreate() {
-    setForm(emptyForm)
+    // Standart: yuqorida tanlangan filial (bo'lmasa — barcha filiallar)
+    setForm({ ...emptyForm, branch: getBranchId() || 'all' })
     setEditId(null)
     setModal('create')
   }
@@ -95,6 +102,7 @@ export default function Users() {
       expires_at: u.expires_at ? u.expires_at.slice(0, 10) : '',
       telegram_chat_id: u.telegram_chat_id || '',
       salary_exempt: !!u.salary_exempt,
+      branch: u.branch_id == null ? 'all' : String(u.branch_id),
     })
     setEditId(u.id)
     setModal('edit')
@@ -109,6 +117,7 @@ export default function Users() {
         expires_at: form.expires_at ? form.expires_at + 'T00:00:00' : null,
         telegram_chat_id: form.telegram_chat_id.trim() || null,
       }
+      if (isGlobal) payload.branch_id = form.branch === 'all' ? null : Number(form.branch)
       if (modal === 'create') {
         if (!form.username.trim()) { toast.error('Username kerak'); setSaving(false); return }
         if (form.password.length < 8) { toast.error("Parol kamida 8 ta belgi"); setSaving(false); return }
@@ -196,6 +205,13 @@ export default function Users() {
       sortValue: u => ROLE_LABELS[u.role] || u.role,
       render: u => <Badge size="sm" color={roleColor(u.role)}>{ROLE_LABELS[u.role] || u.role}</Badge>,
     },
+    ...(branches.length > 1 || isGlobal ? [{
+      key: 'branch', header: 'Filial', sortable: true,
+      sortValue: u => u.branch_name || '',
+      render: u => u.branch_name
+        ? <span className="muted-sm">{u.branch_name}</span>
+        : <Badge size="sm" variant="info">Barcha filiallar</Badge>,
+    }] : []),
     {
       key: 'status', header: 'Holat', sortable: true,
       sortValue: u => userStatus(u),
@@ -323,6 +339,21 @@ export default function Users() {
                   ))}
                 </select>
               </div>
+              {isGlobal && (
+                <div className="form-group">
+                  <label className="form-label"><FontAwesomeIcon icon={faBuilding} /> Filial</label>
+                  <select className="form-input" value={form.branch}
+                    onChange={e => setForm(f => ({ ...f, branch: e.target.value }))}>
+                    <option value="all">Barcha filiallar (bosh admin / umumiy xodim)</option>
+                    {branches.map(b => (
+                      <option key={b.id} value={String(b.id)}>{b.name}{b.is_active ? '' : ' (nofaol)'}</option>
+                    ))}
+                  </select>
+                  <p className="text-muted" style={{ fontSize: 12, margin: '4px 0 0' }}>
+                    Filialga biriktirilgan xodim faqat o'sha filial talabalari, guruhlari, to'lovlari va lidlarini ko'radi.
+                  </p>
+                </div>
+              )}
               <div className="form-group">
                 <label className="form-label">Muddati (bo'sh = cheksiz)</label>
                 <input className="form-input" type="date" value={form.expires_at}

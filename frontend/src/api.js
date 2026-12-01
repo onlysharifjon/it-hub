@@ -19,10 +19,35 @@ export function setToken(newToken) {
   else localStorage.removeItem('token')
 }
 
+// ── Filial ──────────────────────────────────────────────────────────────────
+// Bosh admin (barcha filiallar) tanlagan filial — har so'rovga `X-Branch-Id`
+// sarlavhasi bilan yuboriladi. Bo'sh — "Barcha filiallar". Filialga biriktirilgan
+// xodim uchun backend sarlavhani e'tiborsiz qoldiradi.
+let branchId = localStorage.getItem('branchId') || ''
+
+export function getBranchId() { return branchId }
+
+export function setBranchId(id) {
+  branchId = id ? String(id) : ''
+  if (branchId) localStorage.setItem('branchId', branchId)
+  else localStorage.removeItem('branchId')
+  window.dispatchEvent(new CustomEvent('branch-change', { detail: branchId }))
+}
+
+function bareAuth() {
+  const h = token ? { Authorization: `Bearer ${token}` } : {}
+  if (branchId) h['X-Branch-Id'] = branchId
+  return h
+}
+
+// Yuklab olish havolalariga filial query-parametr sifatida qo'shiladi
+function withBranch(url) {
+  if (!branchId) return url
+  return url + (url.includes('?') ? '&' : '?') + `_branch=${encodeURIComponent(branchId)}`
+}
+
 function authHeaders() {
-  return token
-    ? { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
-    : { 'Content-Type': 'application/json' }
+  return { ...bareAuth(), 'Content-Type': 'application/json' }
 }
 
 // FastAPI validatsiya xatosi (422) `detail`ni ro'yxat qilib qaytaradi
@@ -71,6 +96,18 @@ export async function login(username, password) {
 }
 
 export async function fetchMe() { return request('/auth/me') }
+
+// Filiallar
+export async function fetchBranches() { return request('/branches') }
+export async function createBranch(payload) {
+  return request('/branches', { method: 'POST', body: JSON.stringify(payload) })
+}
+export async function updateBranch(id, payload) {
+  return request(`/branches/${id}`, { method: 'PUT', body: JSON.stringify(payload) })
+}
+export async function moveLeadBranch(leadId, branchId) {
+  return request(`/leads/${leadId}/branch`, { method: 'POST', body: JSON.stringify({ branch_id: branchId }) })
+}
 export async function fetchServerTime() { return request('/server-time') }
 
 // Parent iOS release controls (CRM admin only)
@@ -84,7 +121,7 @@ export async function uploadAvatar(file) {
   form.append('file', file)
   const res = await fetch(`${API_BASE}/me/avatar`, {
     method: 'POST',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    headers: bareAuth(),
     body: form,
   })
   if (!res.ok) {
@@ -357,7 +394,7 @@ export async function uploadStudentPhoto(studentId, file) {
   form.append('file', file)
   const res = await fetch(`${API_BASE}/students/${studentId}/photo`, {
     method: 'POST',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    headers: bareAuth(),
     body: form,
   })
   if (!res.ok) {
@@ -525,7 +562,7 @@ export async function exportExcelUrl(month, year) {
   if (month) q.set('month', month)
   if (year)  q.set('year', year)
   q.set('_token', await downloadToken())
-  return `${API_BASE}/stats/export/excel?${q}`
+  return withBranch(`${API_BASE}/stats/export/excel?${q}`)
 }
 
 // Tashqi xarajatlar — to'lovlar eksportidan alohida fayl. category: '' | 'other' | 'salary'.
@@ -535,11 +572,11 @@ export async function exportExpensesExcelUrl(month, year, category) {
   if (year)  q.set('year', year)
   if (category) q.set('category', category)
   q.set('_token', await downloadToken())
-  return `${API_BASE}/expenses/export/excel?${q}`
+  return withBranch(`${API_BASE}/expenses/export/excel?${q}`)
 }
 
 export async function receiptUrl(paymentId) {
-  return `${API_BASE}/payments/${paymentId}/receipt?_token=${await downloadToken()}`
+  return withBranch(`${API_BASE}/payments/${paymentId}/receipt?_token=${await downloadToken()}`)
 }
 
 // URL async yasalgani uchun oynani avval (foydalanuvchi bosishida) ochamiz — popup-blocker
@@ -571,7 +608,7 @@ export async function uploadStudentFacePhoto(studentId, file) {
   form.append('file', file)
   const res = await fetch(`${API_BASE}/students/${studentId}/face-photo`, {
     method: 'POST',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    headers: bareAuth(),
     body: form,
   })
   if (!res.ok) {
@@ -641,7 +678,7 @@ export async function uploadCertificatePdf(file) {
   form.append('file', file)
   const res = await fetch(`${API_BASE}/certificates/upload`, {
     method: 'POST',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    headers: bareAuth(),
     body: form,
   })
   if (!res.ok) {
@@ -874,7 +911,7 @@ export const finance = {
     const fd = new FormData()
     fd.append('file', file)
     const res = await fetch(`${API_BASE}/finance/documents`, {
-      method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {}, body: fd,
+      method: 'POST', headers: bareAuth(), body: fd,
     })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw Object.assign(new Error(typeof data.detail === 'string' ? data.detail : 'Fayl yuklanmadi'), { status: res.status })
@@ -883,7 +920,7 @@ export const finance = {
   // Eksport — token URL'da emas, sarlavhada yuboriladi; fayl blob sifatida saqlanadi.
   async exportReport(kind, params, format) {
     const res = await fetch(`${API_BASE}/finance/reports/${kind}/export${qs({ ...params, format })}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      headers: bareAuth(),
     })
     if (!res.ok) {
       const err = await res.json().catch(() => ({}))
@@ -903,7 +940,7 @@ export const spaceStaff = {
   get: path => request('/space/admin'+path),
   save: (path,body,method='POST') => request('/space/admin'+path,{method,body:JSON.stringify(body)}),
   async download(path,name){
-    const r=await fetch(API_BASE+'/space/admin'+path,{headers:token?{Authorization:`Bearer ${token}`}:{}})
+    const r=await fetch(API_BASE+'/space/admin'+path,{headers:bareAuth()})
     if(!r.ok){const e=await r.json().catch(()=>({}));throw new Error(e.message||e.detail||'Yuklab bo‘lmadi')}
     const url=URL.createObjectURL(await r.blob());const a=Object.assign(document.createElement('a'),{href:url,download:name});document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)
   }

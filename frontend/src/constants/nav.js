@@ -3,7 +3,7 @@ import {
   faChartBar, faCalendarCheck, faTag, faWallet, faUserShield,
   faChalkboardTeacher, faReceipt, faHeadset, faBullseye, faStar,
   faRightLeft, faBookOpen, faGraduationCap, faCommentDots, faPeopleRoof,
-  faTriangleExclamation, faRobot, faComments, faMoneyBillWave,
+  faTriangleExclamation, faRobot, faBuilding, faComments, faMoneyBillWave,
   faSitemap, faListCheck, faUsersGear, faCashRegister, faDesktop,
   faRocket, faChartPie, faArrowDownLong, faFileInvoiceDollar, faBuildingColumns,
   faFileLines, faClockRotateLeft, faHandHoldingDollar, faMobileScreen,
@@ -133,6 +133,7 @@ export const NAV_GROUPS = [
     id: 'system',
     label: 'Tizim',
     items: [
+      { key: 'branches', label: 'Filiallar', icon: faBuilding, tone: TONE.settings, roles: ['admin'] },
       { key: 'bot_admin', label: 'Bot boshqaruvi', icon: faRobot, tone: TONE.settings, roles: ['admin'] },
       { key:'space_guides',label:'Yo‘riqnomalar',icon:faFileLines,tone:TONE.settings,roles:['admin'] },
       { key: 'parent_release', label: 'Mobil ilova', icon: faMobileScreen, tone: TONE.settings, roles: ['admin'] },

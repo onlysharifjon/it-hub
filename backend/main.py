@@ -23,7 +23,7 @@ from jose import JWTError, jwt
 from sqlalchemy import func, extract, or_
 from sqlalchemy.orm import Session, selectinload, joinedload
 
-from . import models, schemas, core_calc, bot_client, work_center, tz
+from . import models, schemas, core_calc, bot_client, work_center, tz, branching
 from .finance import service as finance_service
 from .database import get_db
 from .models import UserRole
@@ -414,7 +414,15 @@ def create_download_token(user: models.User) -> str:
 def require_auth(
     credentials: HTTPAuthorizationCredentials = Depends(auth_scheme),
     db: Session = Depends(get_db),
+    x_branch_id: Optional[str] = Header(None, alias="X-Branch-Id"),
 ) -> models.User:
+    user = _require_auth_user(credentials, db)
+    # Filial konteksti: shu so'rovdagi barcha filialga bog'liq so'rovlar cheklanadi
+    branching.bind(db, user, branching.parse_branch_header(x_branch_id))
+    return user
+
+
+def _require_auth_user(credentials, db: Session) -> models.User:
     exc = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Token xato yoki muddati o'tgan",
@@ -565,14 +573,22 @@ def _resolve_token(raw_token: str, db: Session, *, expect_download: bool) -> mod
 
 def require_admin_download(
     _token: Optional[str] = Query(None),
+    _branch: Optional[str] = Query(None),
     credentials: HTTPAuthorizationCredentials = Depends(auth_scheme),
     db: Session = Depends(get_db),
+    x_branch_id: Optional[str] = Header(None, alias="X-Branch-Id"),
 ) -> models.User:
-    """File-download auth: Bearer header (oddiy token) YOKI ?_token= (qisqa download tokeni)."""
+    """File-download auth: Bearer header (oddiy token) YOKI ?_token= (qisqa download tokeni).
+    Filial: `X-Branch-Id` sarlavhasi yoki `?_branch=` (havola orqali yuklab olishda)."""
+    branch_raw = x_branch_id if isinstance(x_branch_id, str) else (_branch if isinstance(_branch, str) else None)
     if credentials and credentials.scheme.lower() == "bearer":
-        return _resolve_token(credentials.credentials, db, expect_download=False)
+        user = _resolve_token(credentials.credentials, db, expect_download=False)
+        branching.bind(db, user, branching.parse_branch_header(branch_raw))
+        return user
     if _token:
-        return _resolve_token(_token, db, expect_download=True)
+        user = _resolve_token(_token, db, expect_download=True)
+        branching.bind(db, user, branching.parse_branch_header(branch_raw))
+        return user
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Token xato yoki muddati o'tgan",
@@ -767,7 +783,133 @@ async def upload_avatar(
     return user
 
 
+# ── Filiallar (branches) ──────────────────────────────────────────────────────
+
+def require_global_admin(user: models.User = Depends(require_admin)) -> models.User:
+    """Bosh admin — hech bir filialga biriktirilmagan admin (barcha filiallar)."""
+    if user.branch_id is not None:
+        raise HTTPException(status_code=403, detail="Bu amal faqat bosh admin uchun (barcha filiallar)")
+    return user
+
+
+def _branch_read(db: Session, b: models.Branch) -> schemas.BranchRead:
+    def cnt(q):
+        return q.execution_options(all_branches=True).scalar() or 0
+    out = schemas.BranchRead.from_orm(b)
+    out.students_count = cnt(db.query(func.count(models.Student.id)).filter(
+        models.Student.branch_id == b.id, models.Student.is_archived == False,  # noqa: E712
+        models.Student.is_active == True))  # noqa: E712
+    out.groups_count = cnt(db.query(func.count(models.Group.id)).filter(
+        models.Group.branch_id == b.id, models.Group.is_active == True))  # noqa: E712
+    out.staff_count = cnt(db.query(func.count(models.User.id)).filter(
+        models.User.branch_id == b.id, models.User.is_active == True))  # noqa: E712
+    return out
+
+
+@app.get("/branches", response_model=List[schemas.BranchRead])
+def list_branches(db: Session = Depends(get_db), user: models.User = Depends(require_auth)):
+    """Filiallar ro'yxati. Filial xodimi faqat o'z filialini ko'radi."""
+    q = db.query(models.Branch)
+    if user.branch_id is not None:
+        q = q.filter(models.Branch.id == user.branch_id)
+    return [_branch_read(db, b) for b in q.order_by(models.Branch.is_default.desc(), models.Branch.id).all()]
+
+
+@app.post("/branches", response_model=schemas.BranchRead, status_code=201)
+def create_branch(payload: schemas.BranchCreate, db: Session = Depends(get_db),
+                  actor: models.User = Depends(require_global_admin)):
+    name = payload.name.strip()
+    if db.query(models.Branch.id).filter(func.lower(models.Branch.name) == name.lower()).first():
+        raise HTTPException(status_code=400, detail="Bunday nomli filial allaqachon bor")
+    b = models.Branch(name=name, city=(payload.city or "").strip() or None,
+                      address=(payload.address or "").strip() or None,
+                      phone=(payload.phone or "").strip() or None,
+                      is_default=False, is_active=True)
+    db.add(b)
+    db.flush()
+    # Yangi filialning o'z kassasi va onlayn to'lovlar hisobi
+    finance_service.ensure_system_rows(db, b.id)
+    write_audit(db, entity_type="branch", entity_id=b.id, action="create",
+                changed_by_id=actor.id, new_value={"name": b.name, "city": b.city})
+    db.commit()
+    db.refresh(b)
+    return _branch_read(db, b)
+
+
+@app.put("/branches/{branch_id}", response_model=schemas.BranchRead)
+def update_branch(branch_id: int, payload: schemas.BranchUpdate, db: Session = Depends(get_db),
+                  actor: models.User = Depends(require_global_admin)):
+    b = db.query(models.Branch).filter(models.Branch.id == branch_id).first()
+    if not b:
+        raise HTTPException(status_code=404, detail="Filial topilmadi")
+    data = payload.dict(exclude_unset=True)
+    old = {"name": b.name, "city": b.city, "is_active": b.is_active, "is_default": b.is_default}
+    if "name" in data and data["name"]:
+        name = data["name"].strip()
+        clash = db.query(models.Branch.id).filter(func.lower(models.Branch.name) == name.lower(),
+                                                  models.Branch.id != b.id).first()
+        if clash:
+            raise HTTPException(status_code=400, detail="Bunday nomli filial allaqachon bor")
+        b.name = name
+    for f in ("city", "address", "phone"):
+        if f in data:
+            setattr(b, f, (data[f] or "").strip() or None)
+    if data.get("is_default"):
+        db.query(models.Branch).filter(models.Branch.id != b.id).update({"is_default": False})
+        b.is_default = True
+        b.is_active = True
+    if "is_active" in data and data["is_active"] is not None:
+        if not data["is_active"] and b.is_default:
+            raise HTTPException(status_code=400, detail="Asosiy filialni nofaol qilib bo'lmaydi")
+        b.is_active = data["is_active"]
+    write_audit(db, entity_type="branch", entity_id=b.id, action="update", changed_by_id=actor.id,
+                old_value=old, new_value={"name": b.name, "city": b.city, "is_active": b.is_active,
+                                          "is_default": b.is_default})
+    db.commit()
+    db.refresh(b)
+    return _branch_read(db, b)
+
+
+@app.post("/leads/{lead_id}/branch")
+def move_lead_branch(lead_id: int, payload: schemas.BranchMove, db: Session = Depends(get_db),
+                     actor: models.User = Depends(require_global_admin)):
+    """Lidni boshqa filialga o'tkazish (masalan, Facebook lidi Toshkentdan bo'lsa)."""
+    lead = db.query(models.Lead).filter(models.Lead.id == lead_id).first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lid topilmadi")
+    if not db.query(models.Branch.id).filter(models.Branch.id == payload.branch_id).first():
+        raise HTTPException(status_code=400, detail="Bunday filial topilmadi")
+    old = lead.branch_id
+    lead.branch_id = payload.branch_id
+    if lead.interested_group_id and branching.parent_branch(db, models.Group, lead.interested_group_id) != payload.branch_id:
+        lead.interested_group_id = None  # boshqa filial guruhi — bog'lanish uziladi
+    write_audit(db, entity_type="lead", entity_id=lead.id, action="move_branch", changed_by_id=actor.id,
+                old_value={"branch_id": old}, new_value={"branch_id": payload.branch_id})
+    db.commit()
+    return {"ok": True, "lead_id": lead.id, "branch_id": lead.branch_id}
+
+
 # ── Users endpoints ───────────────────────────────────────────────────────────
+
+def _managed_user(db: Session, actor: models.User, user_id: int) -> models.User:
+    """Admin boshqaradigan xodim. Filial admini global xodimlarni (bosh admin/egasi)
+    o'zgartira olmaydi — ular har filialda ko'rinsa ham."""
+    user = db.query(models.User).filter(models.User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Foydalanuvchi topilmadi")
+    if actor.branch_id is not None and user.branch_id is None and user.id != actor.id:
+        raise HTTPException(status_code=403, detail="Barcha filiallarga tegishli xodimni faqat bosh admin o'zgartiradi")
+    return user
+
+
+def _check_branch_assignment(db: Session, actor: models.User, branch_id: Optional[int]) -> Optional[int]:
+    """Xodimni filialga biriktirish — faqat global (bosh) admin. NULL = barcha filiallar."""
+    if actor.branch_id is not None:
+        raise HTTPException(status_code=403, detail="Xodim filialini faqat bosh admin o'zgartiradi")
+    if branch_id is not None and not db.query(models.Branch.id).filter(models.Branch.id == branch_id).first():
+        raise HTTPException(status_code=400, detail="Bunday filial topilmadi")
+    return branch_id
+
 
 @app.get("/users", response_model=List[schemas.UserRead])
 def list_users(
@@ -799,8 +941,15 @@ def list_teachers(db: Session = Depends(get_db), _: models.User = Depends(requir
 
 @app.post("/users", response_model=schemas.UserRead, status_code=201)
 def create_user(payload: schemas.UserCreate, db: Session = Depends(get_db), actor: models.User = Depends(require_admin)):
-    if db.query(models.User).filter(models.User.username == payload.username).first():
+    # Username barcha filiallar bo'yicha unique — filtrsiz tekshiriladi
+    if db.query(models.User).filter(models.User.username == payload.username) \
+            .execution_options(all_branches=True).first():
         raise HTTPException(status_code=400, detail="Bu username allaqachon mavjud")
+    if "branch_id" in payload.__fields_set__:
+        branch_id = _check_branch_assignment(db, actor, payload.branch_id)
+    else:
+        # Ko'rsatilmasa: filial admini — o'z filiali; bosh admin — tanlangan filial
+        branch_id = actor.branch_id or branching.current_branch_id(db)
     user = models.User(
         username=payload.username,
         hashed_password=hash_password(payload.password),
@@ -808,6 +957,7 @@ def create_user(payload: schemas.UserCreate, db: Session = Depends(get_db), acto
         full_name=payload.full_name,
         expires_at=payload.expires_at,
         telegram_chat_id=payload.telegram_chat_id,
+        branch_id=branch_id,
     )
     db.add(user)
     db.flush()
@@ -820,9 +970,7 @@ def create_user(payload: schemas.UserCreate, db: Session = Depends(get_db), acto
 
 @app.put("/users/{user_id}", response_model=schemas.UserRead)
 def update_user(user_id: int, payload: schemas.UserUpdate, db: Session = Depends(get_db), actor: models.User = Depends(require_admin)):
-    user = db.query(models.User).filter(models.User.id == user_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="Foydalanuvchi topilmadi")
+    user = _managed_user(db, actor, user_id)
     old = {"role": user.role, "is_active": user.is_active, "salary_exempt": user.salary_exempt}
     if payload.password is not None:
         user.hashed_password = hash_password(payload.password)
@@ -844,6 +992,9 @@ def update_user(user_id: int, payload: schemas.UserUpdate, db: Session = Depends
         user.salary = payload.salary
     if payload.salary_exempt is not None:
         user.salary_exempt = payload.salary_exempt
+    if "branch_id" in payload.__fields_set__ and payload.branch_id != user.branch_id:
+        old["branch_id"] = user.branch_id
+        user.branch_id = _check_branch_assignment(db, actor, payload.branch_id)
     write_audit(db, entity_type="user", entity_id=user.id, action="update",
                 changed_by_id=actor.id, old_value=old,
                 new_value={"role": user.role, "is_active": user.is_active, "salary_exempt": user.salary_exempt})
@@ -854,9 +1005,7 @@ def update_user(user_id: int, payload: schemas.UserUpdate, db: Session = Depends
 
 @app.post("/users/{user_id}/block", response_model=schemas.UserRead)
 def block_user(user_id: int, payload: schemas.BlockUserRequest, db: Session = Depends(get_db), actor: models.User = Depends(require_admin)):
-    user = db.query(models.User).filter(models.User.id == user_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="Foydalanuvchi topilmadi")
+    user = _managed_user(db, actor, user_id)
     if user.id == actor.id:
         raise HTTPException(status_code=400, detail="O'zingizni bloklolmaysiz")
     user.is_active = False
@@ -872,9 +1021,7 @@ def block_user(user_id: int, payload: schemas.BlockUserRequest, db: Session = De
 
 @app.post("/users/{user_id}/unblock", response_model=schemas.UserRead)
 def unblock_user(user_id: int, db: Session = Depends(get_db), actor: models.User = Depends(require_admin)):
-    user = db.query(models.User).filter(models.User.id == user_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="Foydalanuvchi topilmadi")
+    user = _managed_user(db, actor, user_id)
     user.is_active = True
     user.blocked_reason = None
     user.blocked_contact = None
@@ -899,9 +1046,7 @@ def delete_user_permanent(user_id: int, db: Session = Depends(get_db), actor: mo
     """
     if user_id == actor.id:
         raise HTTPException(status_code=400, detail="O'zingizni butunlay o'chirolmaysiz")
-    user = db.query(models.User).filter(models.User.id == user_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="Foydalanuvchi topilmadi")
+    user = _managed_user(db, actor, user_id)
     if user.role == UserRole.admin.value:
         remaining_admins = db.query(models.User).filter(
             models.User.role == UserRole.admin.value, models.User.id != user_id,
@@ -5994,6 +6139,7 @@ def _lead_read(lead: models.Lead, reminder: Optional[tuple] = None) -> schemas.L
         course_interest=lead.course_interest,
         status=lead.status,
         stage_id=lead.stage_id,
+        branch_id=lead.branch_id,
         stage_name=st.name if st else None,
         stage_color=st.color if st else None,
         stage_icon=st.icon if st else None,

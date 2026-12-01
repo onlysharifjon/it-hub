@@ -4901,6 +4901,27 @@ body,
 @media (max-width: 640px) { .theme-toggle { display: none; } }
 
 
+/* Filial tanlagich (BranchSwitcher) */
+.topbar-branch {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 34px; padding: 0 10px;
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: var(--radius-md, 10px);
+  color: var(--text-2); font-size: var(--text-sm); white-space: nowrap;
+}
+.topbar-branch svg { color: var(--primary-text); font-size: 12px; }
+.topbar-branch select {
+  border: 0; background: transparent; color: var(--text); font: inherit; font-weight: 600;
+  max-width: 180px; cursor: pointer; padding: 0 2px; outline: none;
+}
+.topbar-branch:focus-within { outline: 2px solid var(--primary); outline-offset: 1px; }
+.topbar-branch.is-static span { font-weight: 600; color: var(--text); }
+@media (max-width: 640px) {
+  .topbar-branch { padding: 0 6px; }
+  .topbar-branch select { max-width: 110px; }
+  .topbar-branch.is-static span { max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
+}
+
 .topbar-quick, .topbar-profile { position: relative; }
 .topbar-dropdown {
   position: absolute; top: calc(100% + 8px); left: 0; z-index: 50;

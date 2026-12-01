@@ -37,6 +37,8 @@ class UserRead(BaseModel):
     expires_at:      Optional[datetime] = None
     created_at: datetime
     finance_permissions: List[str] = []   # Moliya bo'limi huquqlari (admin — hammasi)
+    branch_id: Optional[int] = None        # NULL = barcha filiallar
+    branch_name: Optional[str] = None
 
     # /uploads faqat imzoli havola bilan ochiladi (backend/uploads_sign.py)
     @validator("avatar")
@@ -54,6 +56,7 @@ class UserCreate(BaseModel):
     role: UserRole = UserRole.teacher
     expires_at: Optional[datetime] = None
     telegram_chat_id: Optional[str] = Field(None, max_length=50)
+    branch_id: Optional[int] = None   # yuborilmasa — joriy filial; null — barcha filiallar
 
 
 class UserUpdate(BaseModel):
@@ -67,6 +70,7 @@ class UserUpdate(BaseModel):
     telegram_chat_id: Optional[str]     = Field(None, max_length=50)
     salary:          Optional[Decimal]  = Field(None, ge=0, le=Decimal("9999999999.99"))
     salary_exempt:   Optional[bool]     = None
+    branch_id:       Optional[int]      = None   # faqat yuborilganda o'zgaradi (null — barcha filiallar)
 
 
 class ProfileUpdate(BaseModel):
@@ -240,6 +244,7 @@ class LeadRead(BaseModel):
     course_interest: Optional[str]      = None
     status:          str
     stage_id:        Optional[int]      = None
+    branch_id:       Optional[int]      = None
     stage_name:      Optional[str]      = None
     stage_color:     Optional[str]      = None
     stage_icon:      Optional[str]      = None
@@ -1927,3 +1932,42 @@ class ComputerReturn(BaseModel):
 class ComputerBulkCreate(BaseModel):
     number_from: int = Field(..., ge=1, le=9999)
     number_to: int = Field(..., ge=1, le=9999)
+
+
+# ── Filiallar ─────────────────────────────────────────────────────────────────
+
+class BranchBase(BaseModel):
+    name:    str = Field(..., min_length=2, max_length=120)
+    city:    Optional[str] = Field(None, max_length=120)
+    address: Optional[str] = Field(None, max_length=300)
+    phone:   Optional[str] = Field(None, max_length=30)
+
+
+class BranchCreate(BranchBase):
+    pass
+
+
+class BranchUpdate(BaseModel):
+    name:       Optional[str]  = Field(None, min_length=2, max_length=120)
+    city:       Optional[str]  = Field(None, max_length=120)
+    address:    Optional[str]  = Field(None, max_length=300)
+    phone:      Optional[str]  = Field(None, max_length=30)
+    is_active:  Optional[bool] = None
+    is_default: Optional[bool] = None
+
+
+class BranchRead(BranchBase):
+    id:         int
+    is_default: bool
+    is_active:  bool
+    created_at: datetime
+    students_count: int = 0
+    groups_count:   int = 0
+    staff_count:    int = 0
+
+    class Config:
+        orm_mode = True
+
+
+class BranchMove(BaseModel):
+    branch_id: int

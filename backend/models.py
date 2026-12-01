@@ -27,10 +27,27 @@ class LeadStatus(str, enum.Enum):
     enrolled  = "enrolled"   # Talabaga o'tkazildi
 
 
+class Branch(Base):
+    """Filial (masalan: asosiy markaz, Toshkent filiali). Filialga bog'liq
+    jadvallar `branch_id` orqali ajratiladi — so'rovlar `backend/branching.py`
+    tomonidan avtomatik joriy filial bilan cheklanadi."""
+    __tablename__ = "branches"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(120), nullable=False, unique=True)
+    city = Column(String(120), nullable=True)
+    address = Column(String(300), nullable=True)
+    phone = Column(String(30), nullable=True)
+    is_default = Column(Boolean, nullable=False, default=False, server_default='false')
+    is_active = Column(Boolean, nullable=False, default=True, server_default='true')
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class User(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=True, index=True)  # NULL = barcha filiallar (egasi/bosh admin)
     username = Column(String(100), nullable=False, unique=True, index=True)
     hashed_password = Column(String(255), nullable=False)
     full_name = Column(String(200), nullable=True)
@@ -66,6 +83,11 @@ class User(Base):
         return effective_permissions(self)
 
     teaching_groups = relationship("Group", back_populates="teacher", order_by="Group.id")
+    branch = relationship("Branch", lazy="joined")
+
+    @property
+    def branch_name(self):
+        return self.branch.name if self.branch else None
 
 
 class Lesson(Base):
@@ -136,6 +158,7 @@ class Student(Base):
     __tablename__ = "students"
 
     id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     full_name = Column(String(200), nullable=False)
     phone1 = Column(String(20), nullable=False)
     father_name  = Column(String(200), nullable=True)
@@ -174,6 +197,7 @@ class Group(Base):
     __tablename__ = "groups"
 
     id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     name = Column(String(200), nullable=False)
     stage = Column(String(20), nullable=False, default='foundation')  # foundation | frontend | backend
     course_id = Column(Integer, ForeignKey("courses.id"), nullable=True)
@@ -231,6 +255,7 @@ class Payment(Base):
     __tablename__ = "payments"
 
     id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     student_id = Column(Integer, ForeignKey("students.id"), nullable=False, index=True)
     group_id = Column(Integer, ForeignKey("groups.id"), nullable=False, index=True)
     amount = Column(Numeric(12, 2), nullable=False)
@@ -282,6 +307,7 @@ class Expense(Base):
     __tablename__ = "expenses"
 
     id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     name = Column(String(300), nullable=False)
     amount = Column(Numeric(12, 2), nullable=False)
     month = Column(Integer, nullable=False)
@@ -397,6 +423,7 @@ class Lead(Base):
     __tablename__ = "leads"
 
     id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     full_name = Column(String(200), nullable=False)
     phone = Column(String(30), nullable=False)
     # Dublikat izlash uchun normallashtirilgan kalit (oxirgi 9 raqam). Yozuvda
@@ -1210,6 +1237,7 @@ class Computer(Base):
     __tablename__ = "computers"
 
     id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     number = Column(Integer, nullable=False, unique=True, index=True)
     name = Column(String(120), nullable=True)          # masalan "Lenovo i5"
     note = Column(Text, nullable=True)
@@ -1228,6 +1256,7 @@ class ComputerRental(Base):
     __tablename__ = "computer_rentals"
 
     id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     computer_id = Column(Integer, ForeignKey("computers.id"), nullable=False, index=True)
     student_id = Column(Integer, ForeignKey("students.id"), nullable=False, index=True)
     given_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
@@ -1251,12 +1280,14 @@ class FinanceAccount(Base):
     (`UPDATE ... SET balance = balance + :delta`, backend/finance/service.py).
     `opening_balance` — modul ishga tushgan paytdagi boshlang'ich qoldiq."""
     __tablename__ = "finance_accounts"
+    __table_args__ = (UniqueConstraint("branch_id", "code", name="uq_finance_account_branch_code"),)
 
     id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     name = Column(String(120), nullable=False)
     kind = Column(String(12), nullable=False, default="cash")        # cash | bank | card | online
     currency = Column(String(3), nullable=False, default="UZS")
-    code = Column(String(40), nullable=True, unique=True)            # tizim hisoblari: main_cash | online
+    code = Column(String(40), nullable=True)            # tizim hisoblari: main_cash | online — filial ichida unique
     opening_balance = Column(Numeric(14, 2), nullable=False, default=0)
     balance = Column(Numeric(14, 2), nullable=False, default=0)
     is_active = Column(Boolean, nullable=False, default=True)
@@ -1293,6 +1324,7 @@ class FinanceTransaction(Base):
     __tablename__ = "finance_transactions"
 
     id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     number = Column(String(24), nullable=True, unique=True, index=True)   # KR-000001 ...
     kind = Column(String(12), nullable=False, index=True)       # income | expense | refund | adjustment | transfer
     flow = Column(String(12), nullable=False, index=True)       # income | expense | refund | transfer

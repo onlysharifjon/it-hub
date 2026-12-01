@@ -12,6 +12,7 @@ const Payments = lazy(() => import('./components/Payments'))
 const Dashboard = lazy(() => import('./components/Dashboard'))
 const Tariffs = lazy(() => import('./components/Tariffs'))
 const Courses = lazy(() => import('./components/Courses'))
+const Branches = lazy(() => import('./components/Branches'))
 const Finance = lazy(() => import('./components/Finance'))
 const TodayAttendance = lazy(() => import('./components/TodayAttendance'))
 const Users = lazy(() => import('./components/Users'))
@@ -49,7 +50,7 @@ const FinDebts = lazy(() => import('./components/finance/FinDebts'))
 const FinAccounts = lazy(() => import('./components/finance/FinAccounts'))
 const FinReports = lazy(() => import('./components/finance/FinReports'))
 const FinHistory = lazy(() => import('./components/finance/FinHistory'))
-import { fetchMe, login as apiLogin, setToken } from './api'
+import { fetchMe, login as apiLogin, setToken, getBranchId, setBranchId } from './api'
 import { NAV_GROUPS, flatNav, hasPerm } from './constants/nav'
 
 function readHash() {
@@ -185,6 +186,20 @@ function App() {
   })
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [intakeSlug, setIntakeSlug] = useState(readIntakeSlug)
+  // Tanlangan filial — o'zgarganda joriy sahifa qayta yuklanadi (key orqali)
+  const [branchKey, setBranchKey] = useState(getBranchId())
+
+  useEffect(() => {
+    function onBranch(e) {
+      setBranchKey(e.detail || '')
+      // Ochiq talaba/guruh boshqa filialniki bo'lishi mumkin — ro'yxatga qaytamiz
+      const page = readHash()
+      if (page === 'student_detail') { setSelectedStudent(null); handleNavigate('students') }
+      if (page === 'group_detail') { setSelectedGroup(null); handleNavigate('groups') }
+    }
+    window.addEventListener('branch-change', onBranch)
+    return () => window.removeEventListener('branch-change', onBranch)
+  }, [])
 
   // Sync state when user navigates with browser back/forward
   useEffect(() => {
@@ -227,6 +242,7 @@ function App() {
 
   function handleLogout() {
     setToken(null)
+    setBranchId('')
     setIsAuthed(false)
     setCurrentUser(null)
     sessionStorage.removeItem('selectedGroup')
@@ -298,7 +314,7 @@ function App() {
             urg'ular shu bitta atributdan rang oladi; hech bir sahifa o'z
             rangini qo'lda yozmaydi. */}
         <Suspense fallback={<div className="workspace-route-loading" role="status"><span /><p>Sahifa yuklanmoqda…</p></div>}>
-        <div className="page-anim" data-module={activePage} key={activePage}>
+        <div className="page-anim" data-module={activePage} key={`${activePage}:${branchKey}`}>
           {activePage === 'lessons' && (
             <Lessons category={selectedCategory} onSelectCategory={setSelectedCategory} currentUser={currentUser} />
           )}
@@ -399,6 +415,7 @@ function App() {
           {activePage === 'audit_warnings' && <AuditWarnings currentUser={currentUser} />}
           {activePage === 'my_warnings' && <MyWarnings />}
           {activePage === 'bot_admin' && <BotAdmin />}
+          {activePage === 'branches' && <Branches currentUser={currentUser} />}
           {activePage === 'parent_release' && <ParentReleaseControl />}
           {activePage === 'fin_overview' && <FinOverview currentUser={currentUser} onNavigate={handleNavigate} />}
           {activePage === 'fin_income' && <FinIncome currentUser={currentUser} />}
