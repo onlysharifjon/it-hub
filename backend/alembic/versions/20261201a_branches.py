@@ -43,10 +43,17 @@ def upgrade():
         "UPDATE users SET branch_id = (SELECT id FROM branches WHERE is_default) WHERE role <> 'admin'"
     )
 
+    # Filialni bilmaydigan kod (Space API relizlari, eski versiyaga rollback)
+    # yozganda ham yozuv asosiy filialga tushsin — DB darajasidagi default.
+    op.execute(
+        "CREATE OR REPLACE FUNCTION default_branch_id() RETURNS integer LANGUAGE sql STABLE AS "
+        "$$ SELECT id FROM branches ORDER BY is_default DESC, id LIMIT 1 $$"
+    )
+
     for t in SCOPED:
         op.add_column(t, sa.Column("branch_id", sa.Integer(), sa.ForeignKey("branches.id"), nullable=True))
         op.execute(f"UPDATE {t} SET branch_id = (SELECT id FROM branches WHERE is_default)")
-        op.alter_column(t, "branch_id", nullable=False)
+        op.alter_column(t, "branch_id", nullable=False, server_default=sa.text("default_branch_id()"))
         op.create_index(f"ix_{t}_branch_id", t, ["branch_id"])
 
     op.drop_constraint("finance_accounts_code_key", "finance_accounts", type_="unique")
@@ -59,5 +66,6 @@ def downgrade():
     for t in SCOPED + ["users"]:
         op.drop_index(f"ix_{t}_branch_id", table_name=t)
         op.drop_column(t, "branch_id")
+    op.execute("DROP FUNCTION IF EXISTS default_branch_id()")
     op.drop_index("ix_branches_id", table_name="branches")
     op.drop_table("branches")
