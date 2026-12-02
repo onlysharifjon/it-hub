@@ -21,6 +21,7 @@ import fastapi.encoders as _fastapi_encoders
 import bcrypt as _bcrypt
 from jose import JWTError, jwt
 from sqlalchemy import func, extract, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload, joinedload
 
 from . import models, schemas, core_calc, bot_client, work_center, tz, branching
@@ -936,7 +937,7 @@ def list_users(
     db: Session = Depends(get_db),
     _: models.User = Depends(require_metodist),
 ):
-    q = db.query(models.User)
+    q = db.query(models.User).filter(_not_archived_user())
     if search:
         q = q.filter(models.User.username.ilike(f"%{search}%") | models.User.full_name.ilike(f"%{search}%"))
     return q.order_by(models.User.id).offset((page - 1) * page_size).limit(page_size).all()
@@ -1104,9 +1105,52 @@ def delete_user_permanent(user_id: int, db: Session = Depends(get_db), actor: mo
     write_audit(db, entity_type="user", entity_id=user_id, action="permanent_delete",
                 changed_by_id=actor.id,
                 old_value={"username": user.username, "role": user.role, "backup_file": backup_filename})
-    db.query(models.User).filter(models.User.id == user_id).delete(synchronize_session=False)
+    # Tarixi (audit, to'lov, dars va h.k. — NOT NULL FK) bo'lmasa qator butunlay
+    # o'chadi. Tarixi bo'lsa, uni buzmaslik uchun xodim arxiv yozuviga aylanadi
+    # (20261017b_restore_staff_refs bilan bir xil yondashuv): login imkonsiz,
+    # shaxsiy ma'lumotlar tozalanadi, ro'yxatlarda ko'rinmaydi.
+    savepoint = db.begin_nested()
+    try:
+        db.query(models.User).filter(models.User.id == user_id).delete(synchronize_session=False)
+        db.flush()
+        savepoint.commit()
+        mode = "deleted"
+    except IntegrityError:
+        savepoint.rollback()
+        db.refresh(user)
+        _archive_user(user)
+        mode = "archived"
     db.commit()
-    return {"deleted": True, "backup_file": backup_filename}
+    return {"deleted": True, "mode": mode, "backup_file": backup_filename}
+
+
+ARCHIVED_USERNAME_PREFIXES = ("__archive_", "__deleted_")
+
+
+def _not_archived_user():
+    return ~or_(*(models.User.username.startswith(p, autoescape=True)
+                  for p in ARCHIVED_USERNAME_PREFIXES))
+
+
+def _archive_user(user: models.User) -> None:
+    now = datetime.utcnow()
+    name = user.full_name or user.username
+    user.username = f"__deleted_{user.id}_{_sec.token_hex(6)}"
+    user.hashed_password = hash_password(_sec.token_urlsafe(32))
+    user.full_name = f"{name} (o'chirilgan)"[:200]
+    user.is_active = False
+    user.avatar = None
+    user.phone = None
+    user.telegram = None
+    user.telegram_chat_id = None
+    user.face_photo_path = None
+    user.salary = None
+    user.salary_exempt = True
+    user.permissions = None
+    user.blocked_reason = "Xodim butunlay o'chirilgan; tarixiy yozuvlarni saqlash uchun arxivlangan. Faollashtirmang."
+    user.blocked_contact = None
+    user.blocked_at = now
+    user.expires_at = None
 
 
 # ── Lessons endpoints ─────────────────────────────────────────────────────────
