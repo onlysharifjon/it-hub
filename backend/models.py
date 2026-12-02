@@ -83,7 +83,8 @@ class User(Base):
         return effective_permissions(self)
 
     teaching_groups = relationship("Group", back_populates="teacher", order_by="Group.id")
-    branch = relationship("Branch", lazy="joined")
+    # "joined" FOR UPDATE so'rovlariga LEFT OUTER JOIN qo'shib, PostgreSQL xatosiga olib kelardi
+    branch = relationship("Branch", lazy="selectin")
 
     @property
     def branch_name(self):
