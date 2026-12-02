@@ -16,6 +16,7 @@ atexit.register(shutil.rmtree, _TMP, ignore_errors=True)
 _PG_URL = os.getenv("TEST_DATABASE_URL", "")
 os.environ["DATABASE_URL"] = _PG_URL or f"sqlite:///{_TMP}/test.db"
 os.environ["UPLOAD_DIR"] = f"{_TMP}/uploads"
+os.environ["DELETED_USERS_BACKUP_DIR"] = f"{_TMP}/deleted_users_backup"
 os.makedirs(os.environ["UPLOAD_DIR"], exist_ok=True)
 os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production")
 os.environ["RATE_LIMIT_ENABLED"] = "true"

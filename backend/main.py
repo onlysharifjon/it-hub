@@ -1087,7 +1087,11 @@ def delete_user_permanent(user_id: int, db: Session = Depends(get_db), actor: mo
                             dict(row._mapping) for row in rows
                         )
 
-    backup_dir = os.path.join(os.path.dirname(__file__), "deleted_users_backup")
+    # Image ichidagi backend/ papkasi root'ga tegishli va har deployda yangilanadi —
+    # zaxira doimiy data volume'ga yoziladi (backup servisi uni ham saqlaydi).
+    backup_dir = os.getenv(
+        "DELETED_USERS_BACKUP_DIR", "/var/www/it-hub/data/deleted_users_backup",
+    )
     os.makedirs(backup_dir, exist_ok=True)
     backup_filename = f"user_{user_id}_{user.username}_{datetime.utcnow().strftime('%Y%m%dT%H%M%S')}.json"
     with open(os.path.join(backup_dir, backup_filename), "w", encoding="utf-8") as f:
