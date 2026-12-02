@@ -56,3 +56,15 @@ def test_permanent_delete_archives_user_with_history(client, db):
                        json={"username": "victim", "password": "Secret123!"}).status_code == 401
     assert client.get("/auth/me",
                       headers={"Authorization": f"Bearer {victim_token}"}).status_code == 401
+
+
+def test_cannot_delete_bootstrap_admin(client, db, monkeypatch):
+    from backend import main
+    monkeypatch.setattr(main, "ADMIN_PASSWORD", "x")
+    monkeypatch.setattr(main, "ADMIN_USERNAME", "root")
+    _create_user(db, "boss", "Secret123!", UserRole.admin)
+    root = _create_user(db, "root", "Secret123!", UserRole.admin)
+    token = _login(client, "boss", "Secret123!")
+    res = client.delete(f"/users/{root.id}/permanent",
+                        headers={"Authorization": f"Bearer {token}"})
+    assert res.status_code == 400

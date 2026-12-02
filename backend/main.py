@@ -1065,6 +1065,9 @@ def delete_user_permanent(user_id: int, db: Session = Depends(get_db), actor: mo
     if user_id == actor.id:
         raise HTTPException(status_code=400, detail="O'zingizni butunlay o'chirolmaysiz")
     user = _managed_user(db, actor, user_id)
+    if ADMIN_PASSWORD and user.username == ADMIN_USERNAME:
+        # ensure_default_users() har ishga tushishda shu login bo'yicha adminni qayta yaratadi
+        raise HTTPException(status_code=400, detail="Asosiy (tizim) admin akkauntini o'chirib bo'lmaydi — kerak bo'lsa bloklang")
     if user.role == UserRole.admin.value:
         remaining_admins = db.query(models.User).filter(
             models.User.role == UserRole.admin.value, models.User.id != user_id,
