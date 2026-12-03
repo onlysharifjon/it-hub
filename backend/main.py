@@ -817,7 +817,7 @@ def _branch_read(db: Session, b: models.Branch) -> schemas.BranchRead:
     out = schemas.BranchRead.from_orm(b)
     out.students_count = cnt(db.query(func.count(models.Student.id)).filter(
         models.Student.branch_id == b.id, models.Student.is_archived == False,  # noqa: E712
-        models.Student.is_active == True))  # noqa: E712
+        models.Student.is_active == True, models.Student.is_test == False))  # noqa: E712
     out.groups_count = cnt(db.query(func.count(models.Group.id)).filter(
         models.Group.branch_id == b.id, models.Group.is_active == True))  # noqa: E712
     out.staff_count = cnt(db.query(func.count(models.User.id)).filter(
@@ -1482,6 +1482,10 @@ def _students_payment_map(db: Session, students, month: int, year: int) -> dict:
             vacations_by.setdefault(v.student_id, []).append(v)
     out = {}
     for s in students:
+        if s.is_test:
+            # Test talaba — qarzdor/to'lagan hisoblanmaydi, hisobotlarga ta'sir qilmaydi
+            out[s.id] = (Decimal(0), Decimal(0), Decimal(0), "none", Decimal(0))
+            continue
         owed = _student_owed_total(db, s, month, year, discounts_by.get(s.id), vacations_by.get(s.id))
         paid = paid_by.get(s.id, Decimal(0))
         cum_owed = core_calc.student_cumulative_owed(
@@ -1512,7 +1516,8 @@ def _student_read(s: models.Student, pay: Optional[tuple] = None) -> schemas.Stu
         mother_name=s.mother_name, mother_phone=s.mother_phone,
         telegram_id=s.telegram_id, telegram_user_id=s.telegram_user_id,
         photo=uploads_sign.sign(s.photo), notes=s.notes, is_active=s.is_active,
-        is_archived=s.is_archived, is_demo=s.is_demo, source=s.source, advance_balance=s.advance_balance,
+        is_archived=s.is_archived, is_demo=s.is_demo, is_test=bool(s.is_test),
+        source=s.source, advance_balance=s.advance_balance,
         sales_credited=s.sales_credited_at is not None,
         created_at=s.created_at, updated_at=s.updated_at,
         group_count=sum(1 for m in s.group_memberships if m.left_at is None),
@@ -1649,6 +1654,11 @@ def update_student(student_id: int, payload: schemas.StudentUpdate, db: Session 
             raise HTTPException(status_code=400, detail="Aktiv guruhda o'qiyotgan talabani Demo bo'limiga o'tkazib bo'lmaydi")
     if "advance_balance" in changes and actor.role != UserRole.admin.value:
         raise HTTPException(status_code=403, detail="Avans balansini faqat admin o'zgartira oladi")
+    if "is_test" in changes:
+        if actor.role != UserRole.admin.value:
+            raise HTTPException(status_code=403, detail="Test talaba belgisini faqat admin o'zgartira oladi")
+        if changes["is_test"] is None:
+            changes.pop("is_test")
     for k, v in changes.items():
         setattr(s, k, v)
     db.commit()
@@ -2245,6 +2255,8 @@ def _credit_sales_payment(db: Session, student_id: int, actor: models.User) -> N
     o'zi sales bo'lsa — o'ziga, aks holda birinchi faol sales xodimiga.
     Atomic UPDATE (WHERE sales_credited_at IS NULL) — ikkita parallel so'rov
     bir xil talabani ikki marta kredit qilib yubormasligi uchun."""
+    if db.query(models.Student.is_test).filter(models.Student.id == student_id).scalar():
+        return   # test talaba — sales KPI'ga hisoblanmaydi
     credited_user_id = actor.id if actor.role == UserRole.sales.value else None
     if not credited_user_id:
         sales_user = (
@@ -2418,7 +2430,7 @@ def stats_student_growth(
     month_expr = extract('month', models.Student.created_at)
     rows = (
         db.query(month_expr.label('m'), func.count(models.Student.id))
-        .filter(year_expr == sel_year)
+        .filter(year_expr == sel_year, models.Student.is_test == False)  # noqa: E712
         .group_by(month_expr)
         .all()
     )
@@ -2428,14 +2440,14 @@ def stats_student_growth(
     # umumiy arxiv soni beriladi — oylik taqsimotni soxta ko'rsatmaymiz.
     archived_total = (
         db.query(func.count(models.Student.id))
-        .filter(models.Student.is_archived == True)
+        .filter(models.Student.is_archived == True, models.Student.is_test == False)  # noqa: E712
         .scalar()
     ) or 0
 
     # Yil boshigacha bo'lgan talabalar — kumulyativ hisobning boshlanish nuqtasi
     before = (
         db.query(func.count(models.Student.id))
-        .filter(year_expr < sel_year)
+        .filter(year_expr < sel_year, models.Student.is_test == False)  # noqa: E712
         .scalar()
     ) or 0
 
@@ -2467,8 +2479,9 @@ def stats_overview(
     prev_month = cur_month - 1 if cur_month > 1 else 12
     prev_year = cur_year if cur_month > 1 else cur_year - 1
 
-    total_students = db.query(func.count(models.Student.id)).scalar()
-    active_students = db.query(func.count(models.Student.id)).filter(models.Student.is_active == True).scalar()
+    total_students = core_calc.real_students(db.query(func.count(models.Student.id))).scalar()
+    active_students = core_calc.real_students(
+        db.query(func.count(models.Student.id)).filter(models.Student.is_active == True)).scalar()
     total_groups = db.query(func.count(models.Group.id)).scalar()
     active_groups_count = db.query(func.count(models.Group.id)).filter(models.Group.is_active == True).scalar()
 
@@ -2477,7 +2490,8 @@ def stats_overview(
         db.query(models.Payment.month, models.Payment.year,
                  func.sum(models.Payment.amount).label('total'),
                  func.count(models.Payment.id).label('cnt'))
-        .filter(models.Payment.year.in_([sel_year, cur_year, prev_year]))
+        .filter(models.Payment.year.in_([sel_year, cur_year, prev_year]),
+                models.Payment.student_id.notin_(core_calc.test_student_ids()))
         .group_by(models.Payment.month, models.Payment.year)
         .all()
     )
@@ -3083,7 +3097,8 @@ def _teacher_bonus_items(db: Session, month: int, year: int) -> list:
         db.query(models.Attendance.group_id, models.Attendance.student_id,
                  models.Student.full_name, models.Attendance.lesson_date)
         .join(models.Student, models.Student.id == models.Attendance.student_id)
-        .filter(models.Attendance.is_present.is_(True), *month_filter)
+        .filter(models.Attendance.is_present.is_(True), *month_filter,
+                models.Student.is_test == False)  # noqa: E712 — test talaba uchun ulush yo'q
         .all()
     )
     counts: dict = {}   # (teacher_id, group_id, student_id) -> [student_name, attended]
@@ -3282,7 +3297,7 @@ def _teacher_month_stats(db: Session, teacher_id: int, month: int, year: int, ex
     present = (
         db.query(models.Attendance.group_id, models.Attendance.student_id, models.Attendance.lesson_date)
         .filter(models.Attendance.is_present.is_(True), models.Attendance.group_id.in_(list(by_group)),
-                *month_filter)
+                *month_filter, models.Attendance.student_id.notin_(core_calc.test_student_ids()))
         .all()
     )
     for gid, sid, ld in present:
@@ -3815,7 +3830,7 @@ def export_payments_excel(
     except ImportError:
         raise HTTPException(status_code=500, detail="openpyxl kutubxonasi o'rnatilmagan")
 
-    q = db.query(models.Payment)
+    q = core_calc.real_payments(db.query(models.Payment))
     if month:
         q = q.filter(models.Payment.month == month)
     if year:
@@ -4129,6 +4144,7 @@ def _finance_month(db: Session, month: int, year: int, *, with_students: bool = 
             models.Payment.group_id == g.id,
             models.Payment.month == month,
             models.Payment.year == year,
+            models.Payment.student_id.notin_(core_calc.test_student_ids()),
         ).scalar() or Decimal(0)
 
         total_lessons_held = db.query(
@@ -4146,7 +4162,8 @@ def _finance_month(db: Session, month: int, year: int, *, with_students: bool = 
         # Hozirgi a'zolar emas — shu OY davomida haqiqatan a'zo bo'lganlar
         # (guruh o'zgartirgan/tark etgan talabalar ham shu oy uchun hisobga
         # kiradi, ko'ring: models.GroupStudent.left_at).
-        month_members = core_calc.members_covering_month(g.members, month, year)
+        month_members = [m for m in core_calc.members_covering_month(g.members, month, year)
+                         if not (m.student and m.student.is_test)]   # test talabalar hisobga olinmaydi
         for m in month_members:
             attended = 0
             if with_students:
@@ -4271,7 +4288,8 @@ def _cumulative_debtors(db: Session, month: int, year: int, lookback: int = 6) -
                  joinedload(models.Student.group_memberships).joinedload(models.GroupStudent.group))
         .filter(models.Student.is_active == True,     # noqa: E712
                 models.Student.is_archived == False,  # noqa: E712
-                models.Student.is_demo == False)      # noqa: E712
+                models.Student.is_demo == False,      # noqa: E712
+                models.Student.is_test == False)      # noqa: E712
         .all()
     )
     pmap = _students_payment_map(db, students, month, year)
@@ -4327,7 +4345,7 @@ def _cash_totals(db: Session, start: Optional[datetime], end: Optional[datetime]
     """[start, end) naive UTC oralig'idagi kirim va chiqim yig'indisi.
 
     `start=None` — boshidan; `end=None` — oxirigacha (umumiy qoldiq uchun)."""
-    pay_q = db.query(func.sum(models.Payment.amount))
+    pay_q = core_calc.real_payments(db.query(func.sum(models.Payment.amount)))
     exp_q = db.query(func.sum(models.Expense.amount))
     if start is not None:
         pay_q = pay_q.filter(models.Payment.paid_at >= start)
@@ -4343,7 +4361,7 @@ def _cash_day_snapshot(db: Session, d: date) -> dict:
     start, end = tz.day_bounds(d)
     income, expense = _cash_totals(db, start, end)
     pay_count = db.query(func.count(models.Payment.id)).filter(
-        models.Payment.paid_at >= start, models.Payment.paid_at < end).scalar() or 0
+        models.Payment.paid_at >= start, models.Payment.paid_at < end, models.Payment.student_id.notin_(core_calc.test_student_ids())).scalar() or 0
     exp_count = db.query(func.count(models.Expense.id)).filter(
         models.Expense.created_at >= start, models.Expense.created_at < end).scalar() or 0
     return {
@@ -4380,7 +4398,7 @@ def cashbox_overview(
 
     pay_rows = (
         db.query(models.Payment.paid_at, models.Payment.amount)
-        .filter(models.Payment.paid_at >= m_start, models.Payment.paid_at < m_end)
+        .filter(models.Payment.paid_at >= m_start, models.Payment.paid_at < m_end, models.Payment.student_id.notin_(core_calc.test_student_ids()))
         .all()
     )
     exp_rows = (
@@ -4479,7 +4497,7 @@ def cashbox_day(
         db.query(models.Payment)
         .options(joinedload(models.Payment.student), joinedload(models.Payment.group),
                  joinedload(models.Payment.recorded_by))
-        .filter(models.Payment.paid_at >= start, models.Payment.paid_at < end)
+        .filter(models.Payment.paid_at >= start, models.Payment.paid_at < end, models.Payment.student_id.notin_(core_calc.test_student_ids()))
         .order_by(models.Payment.paid_at)
         .all()
     )
@@ -5217,8 +5235,9 @@ def build_investor_daily_stats_message() -> str:
         now = tz.now()
         today = now.date()
 
-        total_students = db.query(func.count(models.Student.id)).scalar() or 0
-        active_students = db.query(func.count(models.Student.id)).filter(models.Student.is_active == True).scalar() or 0
+        total_students = core_calc.real_students(db.query(func.count(models.Student.id))).scalar() or 0
+        active_students = core_calc.real_students(
+            db.query(func.count(models.Student.id)).filter(models.Student.is_active == True)).scalar() or 0
         active_groups = db.query(func.count(models.Group.id)).filter(models.Group.is_active == True).scalar() or 0
         new_leads_today = (
             db.query(func.count(models.Lead.id))
@@ -5227,17 +5246,18 @@ def build_investor_daily_stats_message() -> str:
         )
         new_students_today = (
             db.query(func.count(models.GroupStudent.id))
-            .filter(func.date(models.GroupStudent.joined_at) == today)
+            .filter(func.date(models.GroupStudent.joined_at) == today,
+                    models.GroupStudent.student_id.notin_(core_calc.test_student_ids()))
             .scalar() or 0
         )
         today_income = (
             db.query(func.sum(models.Payment.amount))
-            .filter(func.date(models.Payment.paid_at) == today)
+            .filter(func.date(models.Payment.paid_at) == today, models.Payment.student_id.notin_(core_calc.test_student_ids()))
             .scalar() or Decimal(0)
         )
         month_income = (
             db.query(func.sum(models.Payment.amount))
-            .filter(models.Payment.month == now.month, models.Payment.year == now.year)
+            .filter(models.Payment.month == now.month, models.Payment.year == now.year, models.Payment.student_id.notin_(core_calc.test_student_ids()))
             .scalar() or Decimal(0)
         )
 
@@ -7889,7 +7909,7 @@ def lead_conversion_tree(
         sids = list(set(student_of_lead.values()))
         pay_rows = dict(
             db.query(models.Payment.student_id, func.coalesce(func.sum(models.Payment.amount), 0))
-            .filter(models.Payment.student_id.in_(sids))
+            .filter(models.Payment.student_id.in_(sids), models.Payment.student_id.notin_(core_calc.test_student_ids()))
             .group_by(models.Payment.student_id).all()
         )
         for lid, sid in student_of_lead.items():

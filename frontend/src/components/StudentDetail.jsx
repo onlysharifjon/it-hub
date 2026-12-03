@@ -24,6 +24,7 @@ const VAC_TODAY = tashkentToday()
 export default function StudentDetail({ student: studentProp, onBack, currentUser, onChanged }) {
   const [confirmUI, ask] = useConfirm()
   const isHunter = currentUser?.role === 'hunter' || currentUser?.role === 'admin'
+  const isAdmin = currentUser?.role === 'admin'
   const [s, setS] = useState(studentProp)
   const [form, setForm] = useState(() => toForm(studentProp))
   const [saving, setSaving] = useState(false)
@@ -155,6 +156,17 @@ export default function StudentDetail({ student: studentProp, onBack, currentUse
     } catch (e) { toast.error(e.message) }
   }
 
+  async function handleTestToggle() {
+    try {
+      const updated = await updateStudent(s.id, { is_test: !s.is_test })
+      setS(updated)
+      onChanged?.(updated)
+      toast.success(updated.is_test
+        ? "Test talaba — endi qarz, daromad va hisobotlarga kirmaydi"
+        : "Test belgisi olib tashlandi")
+    } catch (e) { toast.error(e.message) }
+  }
+
   async function handleAttach() {
     if (!attachGroupId) return toast.error('Guruhni tanlang')
     setAttaching(true)
@@ -218,6 +230,7 @@ export default function StudentDetail({ student: studentProp, onBack, currentUse
             ? <span className="status-badge pending">Demo darsga kelmagan</span>
             : <span className={`status-badge ${s.is_active ? 'active' : 'inactive'}`}>{s.is_active ? 'Faol' : 'Nofaol'}</span>}
           {s.is_archived && <span className="status-badge inactive">Arxivda</span>}
+          {s.is_test && <span className="status-badge pending" title="Moliya va hisobotlarga kirmaydi">TEST</span>}
         </div>
       </div>
 
@@ -301,6 +314,13 @@ export default function StudentDetail({ student: studentProp, onBack, currentUse
                 <button className="button secondary" onClick={handleToggleActive}>
                   <FontAwesomeIcon icon={s.is_active ? faToggleOff : faToggleOn} />
                   {' '}{s.is_active ? 'Nofaollashtirish' : 'Faollashtirish'}
+                </button>
+              )}
+              {isAdmin && (
+                <button className="button secondary" onClick={handleTestToggle}
+                        title="Test talaba qarzdorlar, daromad, oylik va statistikaga kirmaydi">
+                  <FontAwesomeIcon icon={faSliders} />
+                  {' '}{s.is_test ? 'Test belgisini olib tashlash' : 'Test talaba deb belgilash'}
                 </button>
               )}
               <button className="button secondary" onClick={handleArchiveToggle}>

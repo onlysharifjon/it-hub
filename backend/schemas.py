@@ -900,6 +900,7 @@ class StudentRead(BaseModel):
     is_active: bool
     is_archived: bool = False
     is_demo: bool = False
+    is_test: bool = False          # test talaba — moliya/hisobotlarga kirmaydi
     source: Optional[str] = None   # facebook | minar
     sales_credited: bool = False   # sales rolidagi xodimga allaqachon +1 hisoblanganmi
     created_at: datetime
@@ -952,6 +953,7 @@ class StudentUpdate(BaseModel):
     is_active: Optional[bool] = None
     is_archived: Optional[bool] = None
     is_demo: Optional[bool] = None
+    is_test: Optional[bool] = None   # faqat admin o'zgartira oladi
     source: Optional[StudentSource] = None
     advance_balance: Optional[Decimal] = Field(None, ge=0, le=_MAX_MONEY)  # faqat admin o'zgartira oladi
 

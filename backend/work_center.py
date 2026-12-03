@@ -322,7 +322,8 @@ def _gen_debtors(db: Session, now_local: datetime, payment_map_fn) -> list:
                  joinedload(models.Student.group_memberships)
                  .joinedload(models.GroupStudent.tariff))
         .filter(models.Student.is_archived == False,       # noqa: E712
-                models.Student.is_active == True)          # noqa: E712
+                models.Student.is_active == True,          # noqa: E712
+                models.Student.is_test == False)           # noqa: E712 — test talabaga qo'ng'iroq vazifasi yo'q
         .all()
     )
     if not students:
