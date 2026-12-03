@@ -17,7 +17,7 @@ from fastapi import HTTPException
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
-from .. import models, tz
+from .. import core_calc, models, tz
 from . import calc
 
 ZERO = Decimal("0")
@@ -82,7 +82,7 @@ def base_query(db: Session, f: dict, *, flows=None, statuses=("confirmed",)):
         q = q.filter(FT.group_id == f["group_id"])
     if f.get("student_id"):
         q = q.filter(FT.student_id == f["student_id"])
-    return q
+    return core_calc.real_finance_tx(q)   # test talabalar daromad/hisobotlarga kirmaydi
 
 
 def _add(d: dict, cur: str, key: str, v):

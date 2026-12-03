@@ -180,6 +180,9 @@ class Student(Base):
     is_active = Column(Boolean, nullable=False, default=True)
     is_archived = Column(Boolean, nullable=False, default=False)
     is_demo = Column(Boolean, nullable=False, default=False, index=True)  # hali demo darsga kelmagan, guruhga biriktirilmagan
+    # Test talaba (App Review, Minar Space test akkauntlari ...) — haqiqiy o'quvchi emas:
+    # qarz, to'lov/daromad, oylik va statistika hisoblariga KIRMAYDI.
+    is_test = Column(Boolean, nullable=False, default=False, server_default=text("false"), index=True)
     source = Column(String(20), nullable=True, index=True)  # qayerdan kelgan: facebook | minar (schemas.StudentSource)
     # Sales orqali jalb qilingan talaba — to'lov qo'shishda "Sales" tugmasi bosilsa
     # belgilanadi, LeadReferralStat.paid_count'ga faqat BIR MARTA hisoblanadi.

@@ -37,7 +37,7 @@ def main() -> None:
             student = models.Student(
                 full_name="TEST Minar Space", phone1="000000000",
                 notes="Minar Space test akkaunti — haqiqiy talaba emas.",
-                is_active=False, is_archived=True, created_at=now, updated_at=now,
+                is_active=False, is_archived=True, is_test=True, created_at=now, updated_at=now,
             )
             db.add(student)
             db.flush()

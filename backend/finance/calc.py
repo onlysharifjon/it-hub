@@ -175,7 +175,8 @@ def students_for_debts(db: Session, *, group_id: Optional[int] = None, search: O
             joinedload(models.Student.group_memberships).joinedload(models.GroupStudent.group),
             joinedload(models.Student.group_memberships).joinedload(models.GroupStudent.tariff),
         )
-        .filter(models.Student.is_demo == False)  # noqa: E712
+        .filter(models.Student.is_demo == False,  # noqa: E712
+                models.Student.is_test == False)  # test talabalar qarzdorlikka kirmaydi
     )
     if group_id:
         q = q.filter(models.Student.group_memberships.any(models.GroupStudent.group_id == group_id))

@@ -10,10 +10,36 @@ from datetime import date
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import extract, func
+from sqlalchemy import extract, func, or_, select
 from sqlalchemy.orm import Session
 
 from . import models, tz
+
+
+# ── Test talabalar ────────────────────────────────────────────────────────────
+# `Student.is_test` — haqiqiy o'quvchi emas (App Review, Minar Space test akkauntlari).
+# Ular qarz, daromad, kassa, oylik va statistika hisoblariga kirmasligi kerak.
+
+def test_student_ids():
+    """Test talabalar id'lari — `NOT IN` filtrlari uchun subquery."""
+    return select(models.Student.id).where(models.Student.is_test == True)  # noqa: E712
+
+
+def real_payments(q):
+    """`Payment` so'roviga test talabalar to'lovlarini chiqarib tashlash filtri."""
+    return q.filter(models.Payment.student_id.notin_(test_student_ids()))
+
+
+def real_finance_tx(q):
+    """`FinanceTransaction` so'rovi: test talabaga bog'langan yozuvlar chiqariladi
+    (xarajat/o'tkazma — student_id NULL — saqlanadi)."""
+    FT = models.FinanceTransaction
+    return q.filter(or_(FT.student_id.is_(None), FT.student_id.notin_(test_student_ids())))
+
+
+def real_students(q):
+    """`Student` so'roviga test talabalarni chiqarib tashlash filtri."""
+    return q.filter(models.Student.is_test == False)  # noqa: E712
 
 ZERO = Decimal("0")
 
@@ -390,6 +416,8 @@ def student_cumulative_owed(db: Session, student: models.Student, upto_year: int
     ro'yxati). Berilmasa, shu yerda bir marta (butun oy sikli uchun, har oyda
     emas) so'raladi — bu ikkalasi ham month/year'ga bog'liq emas, shuning uchun
     oldin har oy qaytadan so'ralishi sof ortiqcha DB yuklama edi."""
+    if getattr(student, "is_test", False):
+        return ZERO   # test talaba — qarz hisoblanmaydi
     today = tz.today()
     if upto_year is None or upto_month is None:
         upto_year, upto_month = today.year, today.month

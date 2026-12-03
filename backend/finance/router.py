@@ -569,6 +569,7 @@ def dashboard(date_from: Optional[date] = None, date_to: Optional[date] = None,
         q = db.query(FT.currency, FT.flow, func.sum(FT.signed_amount)).filter(
             FT.status == "confirmed", FT.flow.in_(("income", "refund", "expense")),
             FT.op_date >= a, FT.op_date <= b)
+        q = core_calc.real_finance_tx(q)   # test talabalar hisobga olinmaydi
         if method:
             q = q.filter(FT.method == method)
         if account_id:
