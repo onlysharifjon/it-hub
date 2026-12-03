@@ -35,14 +35,14 @@ def test_slots_win_and_schedule_text_falls_back(client, db, metodist_token):
     groups = _by_name(res)
 
     assert [(x["day_of_week"], x["start_time"], x["end_time"], x["estimated"]) for x in groups["TOQ-14"]["sessions"]] == [
-        (1, "14:00", "16:00", True), (3, "14:00", "16:00", True), (5, "14:00", "16:00", True)]
+        (1, "14:00", "15:00", True), (3, "14:00", "15:00", True), (5, "14:00", "15:00", True)]
     assert groups["TOQ-14"]["student_count"] == 1
     assert [x["day_of_week"] for x in groups["JUFT"]["sessions"]] == [2, 4, 6]
     assert groups["JUFT"]["sessions"][0]["start_time"] == "09:30"
     # Strukturaviy slot bo'lsa — schedule matni e'tiborga olinmaydi.
     assert groups["SLOT"]["sessions"] == [
         {"day_of_week": 2, "start_time": "16:00", "end_time": "17:30", "room": "A1", "estimated": False, "source": "slot"},
-        {"day_of_week": 6, "start_time": "11:00", "end_time": "13:00", "room": None, "estimated": True, "source": "slot"},
+        {"day_of_week": 6, "start_time": "11:00", "end_time": "12:00", "room": None, "estimated": True, "source": "slot"},
     ]
 
 

@@ -177,7 +177,7 @@ export default function WeekCalendar({ currentUser, onOpenGroup }) {
           {loading && <div className="week-cal-loading" role="status">Jadval yuklanmoqda…</div>}
           <footer className="week-cal-foot">
             <span><i className="dot-solid" /> Aniq vaqt (dars jadvali slotidan)</span>
-            <span><i className="dot-dashed" /> Tugash vaqti taxminiy — boshlanishdan 2 soat</span>
+            <span><i className="dot-dashed" /> Tugash vaqti taxminiy — dars 1 soat</span>
             <span>Toshkent vaqti</span>
           </footer>
         </section>

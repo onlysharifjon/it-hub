@@ -1795,7 +1795,7 @@ def list_groups(
 #   1) ScheduleSlot (aniq kun + boshlanish/tugash) bo'lsa — o'sha;
 #   2) bo'lmasa guruh.schedule ("Toq/Juft kunlar", "Du, Chor") + lesson_time,
 #      tugash vaqti noma'lum — standart davomiylik bilan taxminiy (estimated).
-CALENDAR_DEFAULT_LESSON_MINUTES = 120
+CALENDAR_DEFAULT_LESSON_MINUTES = 60   # bitta dars — 1 soat
 _CAL_TIME_RE = re.compile(r"^\s*(\d{1,2})[:.](\d{2})\s*$")
 
 
