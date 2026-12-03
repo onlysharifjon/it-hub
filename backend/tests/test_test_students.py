@@ -51,10 +51,9 @@ def test_students_list_and_stats_ignore_test_students(client, db):
     assert res.status_code == 200, res.text
     assert [i["id"] for i in res.json()["items"]] == [real.id]
 
-    # Ro'yxatda test talaba ko'rinadi, lekin qarzdor emas
+    # Test talaba CRM ro'yxatida umuman ko'rinmaydi
     items = {i["id"]: i for i in client.get("/students", headers=h).json()["items"]}
-    assert items[test.id]["is_test"] is True
-    assert items[test.id]["payment_status"] == "none"
+    assert test.id not in items and real.id in items
 
     ov = client.get("/stats/overview", headers=h)
     assert ov.status_code == 200, ov.text

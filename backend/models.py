@@ -221,6 +221,8 @@ class Group(Base):
     # etadi — arxivlangan guruhning o'tgan oylari unutilmaydi (core_calc.group_billable_in).
     closed_at = Column(DateTime, nullable=True)
     telegram_chat_id = Column(String(50), nullable=True)   # guruhning Telegram chat ID'si (uy vazifasi boti uchun)
+    # Test guruh (App Review, Minar Space test akkauntlari) — CRM ro'yxatlarida KO'RINMAYDI.
+    is_test = Column(Boolean, nullable=False, default=False, server_default=text("false"), index=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
     course = relationship("Course", back_populates="groups")

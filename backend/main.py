@@ -1554,6 +1554,8 @@ def list_students(
         joinedload(models.Student.group_memberships).joinedload(models.GroupStudent.tariff),
         joinedload(models.Student.group_memberships).joinedload(models.GroupStudent.group),
     )
+    # Test talabalar (App Review, Space test akkauntlari) CRM ro'yxatida umuman ko'rinmaydi.
+    q = q.filter(models.Student.is_test == False)  # noqa: E712
     # by default exclude archived unless explicitly requested
     if is_archived is None:
         q = q.filter(models.Student.is_archived == False)
@@ -1760,7 +1762,7 @@ def list_groups(
     db: Session = Depends(get_db),
     _: models.User = Depends(require_lms_write),
 ):
-    q = db.query(models.Group)
+    q = db.query(models.Group).filter(models.Group.is_test == False)  # noqa: E712 — test guruhlar ko'rinmaydi
     if is_active is not None:
         q = q.filter(models.Group.is_active == is_active)
     if search:
@@ -1863,7 +1865,7 @@ def groups_week_calendar(
         db.query(models.Group)
         .options(joinedload(models.Group.teacher), joinedload(models.Group.course),
                  selectinload(models.Group.members))
-        .filter(models.Group.is_active == True)
+        .filter(models.Group.is_active == True, models.Group.is_test == False)  # noqa: E712
     )
     if actor.role == UserRole.teacher.value:
         q = q.filter(models.Group.teacher_id == actor.id)
@@ -2676,7 +2678,8 @@ def teacher_my_dashboard(
     groups = (
         db.query(models.Group)
         .options(selectinload(models.Group.members))
-        .filter(or_(models.Group.teacher_id == actor.id, models.Group.id.in_(taught_ids)))
+        .filter(or_(models.Group.teacher_id == actor.id, models.Group.id.in_(taught_ids)),
+                models.Group.is_test == False)  # noqa: E712 — test guruhlar ko'rinmaydi
         .order_by(models.Group.is_active.desc(), models.Group.name)
         .all()
     )
@@ -3968,7 +3971,7 @@ def today_groups(
     q = (
         db.query(models.Group)
         .options(joinedload(models.Group.teacher), selectinload(models.Group.members))
-        .filter(models.Group.is_active == True)
+        .filter(models.Group.is_active == True, models.Group.is_test == False)  # noqa: E712
     )
     if not is_admin_or_metodist:
         q = q.filter(models.Group.teacher_id == actor.id)

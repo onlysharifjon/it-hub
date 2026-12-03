@@ -8,13 +8,13 @@ Mavjud test talabalar belgilanadi:
   * ismi "TEST" bilan boshlanadigan talabalar (masalan "TEST — App Review Farzand").
 
 Revision ID: 20261203c_student_is_test
-Revises: 20261201b_branch_audit_activity
+Revises: 20261203b_merge_arena_branches
 """
 from alembic import op
 import sqlalchemy as sa
 
 revision = '20261203c_student_is_test'
-down_revision = '20261201b_branch_audit_activity'
+down_revision = '20261203b_merge_arena_branches'
 branch_labels = None
 depends_on = None
 
