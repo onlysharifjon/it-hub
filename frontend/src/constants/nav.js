@@ -5,7 +5,7 @@ import {
   faRightLeft, faBookOpen, faGraduationCap, faCommentDots, faPeopleRoof,
   faTriangleExclamation, faRobot, faComments, faMoneyBillWave,
   faSitemap, faListCheck, faUsersGear, faCashRegister, faDesktop,
-  faRocket,
+  faRocket, faCalendarDays,
 } from '@fortawesome/free-solid-svg-icons'
 
 /**
@@ -78,6 +78,7 @@ export const NAV_GROUPS = [
     items: [
       { key: 'students',         label: 'Talabalar',      icon: faUserGraduate,     tone: TONE.students,   roles: ['admin', 'support_teacher', 'hunter', 'sales', 'call_center'] },
       { key: 'groups',           label: 'Guruhlar',       icon: faUsers,            tone: TONE.groups,     roles: ['admin', 'support_teacher', 'hunter', 'sales', 'call_center'], alsoActiveOn: ['group_detail'] },
+      { key: 'group_calendar',   label: 'Kalendar',       icon: faCalendarDays,     tone: TONE.groups,     roles: ['admin', 'support_teacher', 'hunter', 'sales', 'call_center', 'teacher'] },
       { key: 'today_attendance', label: 'Bugungi darslar', icon: faCalendarCheck,   tone: TONE.attendance, roles: EXCEPT('audit') },
       { key: 'academic',         label: 'Baholar va izohlar', icon: faGraduationCap, tone: TONE.academic,   roles: ['admin', 'support_teacher', 'teacher'] },
       { key: 'lessons',          label: 'Dars rejalari',  icon: faBook,             tone: TONE.academic,   roles: ['admin', 'support_teacher', 'teacher'], expandable: 'categories' },

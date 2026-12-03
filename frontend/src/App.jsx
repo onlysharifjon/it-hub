@@ -33,6 +33,7 @@ const ChatBot = lazy(() => import('./components/ChatBot'))
 const Parents = lazy(() => import('./components/Parents'))
 const MinarAccounts = lazy(() => import('./components/MinarAccounts'))
 import PublicIntake from './components/PublicIntake'
+const WeekCalendar = lazy(() => import('./components/WeekCalendar'))
 const Employees = lazy(() => import('./components/Employees'))
 const AuditWarnings = lazy(() => import('./components/AuditWarnings'))
 const MyWarnings = lazy(() => import('./components/MyWarnings'))
@@ -71,6 +72,7 @@ const PAGE_ACCESS = {
   users:            ['admin'],
   bot_admin:        ['admin'],
   teacher_dashboard: ['teacher'],
+  group_calendar:   ['admin', 'support_teacher', 'hunter', 'sales', 'call_center', 'teacher'],
   today_attendance: ['admin', 'support_teacher', 'teacher', 'hunter', 'sales', 'call_center'],
   leads:            ['admin', 'hunter', 'sales', 'call_center'],
   tree:             ['admin', 'hunter', 'sales', 'call_center'],
@@ -329,6 +331,16 @@ function App() {
               sessionStorage.setItem('groupDetailOrigin', 'teacher_dashboard')
               setSelectedGroup(g)
               setGroupDetailOrigin('teacher_dashboard')
+              window.location.hash = 'group_detail'
+              setActivePage('group_detail')
+            }} />
+          )}
+          {activePage === 'group_calendar' && (
+            <WeekCalendar currentUser={currentUser} onOpenGroup={g => {
+              sessionStorage.setItem('selectedGroup', JSON.stringify(g))
+              sessionStorage.setItem('groupDetailOrigin', 'group_calendar')
+              setSelectedGroup(g)
+              setGroupDetailOrigin('group_calendar')
               window.location.hash = 'group_detail'
               setActivePage('group_detail')
             }} />
