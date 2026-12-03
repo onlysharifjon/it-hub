@@ -328,6 +328,7 @@ from .parent import errors as parent_errors
 from .parent.payments.router_callbacks import router as payment_callbacks_router
 from .parent.payments.router_callbacks import alias_router as payment_callbacks_alias_router
 from .parent.phone_auth.router import router as phone_auth_router
+from .parent.service import _weekdays_from_text as parent_weekdays_from_text
 from .minar import achievements as minar_achievements
 from .minar import notify as minar_notify
 from .minar.models import MinarAccount
@@ -1785,6 +1786,96 @@ def list_groups(
             "page_size": page_size,
             "total_pages": max(1, (total + page_size - 1) // page_size),
         }
+    }
+
+
+# ── Haftalik kalendar (Ta'lim → Kalendar) ────────────────────────────────────
+# Ustunlar — hafta kunlari, qatorlar — vaqt shkalasi. Har guruh uchun haftalik
+# dars bo'laklari qaytariladi:
+#   1) ScheduleSlot (aniq kun + boshlanish/tugash) bo'lsa — o'sha;
+#   2) bo'lmasa guruh.schedule ("Toq/Juft kunlar", "Du, Chor") + lesson_time,
+#      tugash vaqti noma'lum — standart davomiylik bilan taxminiy (estimated).
+CALENDAR_DEFAULT_LESSON_MINUTES = 120
+_CAL_TIME_RE = re.compile(r"^\s*(\d{1,2})[:.](\d{2})\s*$")
+
+
+def _cal_minutes(value: Optional[str]) -> Optional[int]:
+    m = _CAL_TIME_RE.match(value or "")
+    if not m:
+        return None
+    h, mi = int(m.group(1)), int(m.group(2))
+    if h > 23 or mi > 59:
+        return None
+    return h * 60 + mi
+
+
+def _cal_hhmm(minutes: int) -> str:
+    minutes = max(0, min(minutes, 24 * 60 - 1))
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def _calendar_sessions(g: models.Group, slots: list) -> list:
+    sessions = []
+    for s in slots:
+        start, end = _cal_minutes(s.start_time), _cal_minutes(s.end_time)
+        if start is None or not 1 <= s.day_of_week <= 7:
+            continue
+        estimated = end is None or end <= start
+        if estimated:
+            end = start + CALENDAR_DEFAULT_LESSON_MINUTES
+        sessions.append({
+            "day_of_week": s.day_of_week, "start_time": _cal_hhmm(start),
+            "end_time": _cal_hhmm(end), "room": s.room, "estimated": estimated, "source": "slot",
+        })
+    if sessions:
+        return sorted(sessions, key=lambda x: (x["day_of_week"], x["start_time"]))
+    start = _cal_minutes(g.lesson_time)
+    if start is None:
+        return []
+    return [{
+        "day_of_week": d, "start_time": _cal_hhmm(start),
+        "end_time": _cal_hhmm(start + CALENDAR_DEFAULT_LESSON_MINUTES),
+        "room": None, "estimated": True, "source": "schedule",
+    } for d in parent_weekdays_from_text(g.schedule)]
+
+
+@app.get("/groups/week-calendar")
+def groups_week_calendar(
+    db: Session = Depends(get_db),
+    actor: models.User = Depends(require_auth),
+):
+    """Faol guruhlarning haftalik dars jadvali. Teacher — faqat o'z guruhlari."""
+    lms_roles = (UserRole.metodist.value, UserRole.hunter.value, UserRole.sales.value,
+                 UserRole.call_center.value, UserRole.admin.value)
+    if actor.role not in lms_roles + (UserRole.teacher.value,):
+        raise HTTPException(status_code=403, detail="Ruxsat yo'q")
+    q = (
+        db.query(models.Group)
+        .options(joinedload(models.Group.teacher), joinedload(models.Group.course),
+                 selectinload(models.Group.members))
+        .filter(models.Group.is_active == True)
+    )
+    if actor.role == UserRole.teacher.value:
+        q = q.filter(models.Group.teacher_id == actor.id)
+    groups = q.order_by(models.Group.name).all()
+    slots_by_group = {}
+    if groups:
+        for s in (db.query(models.ScheduleSlot)
+                  .filter(models.ScheduleSlot.group_id.in_([g.id for g in groups])).all()):
+            slots_by_group.setdefault(s.group_id, []).append(s)
+    return {
+        "default_lesson_minutes": CALENDAR_DEFAULT_LESSON_MINUTES,
+        "groups": [{
+            "id": g.id, "name": g.name, "stage": g.stage or "foundation",
+            "course_name": g.course.name if g.course else None,
+            "teacher_id": g.teacher_id,
+            "teacher_name": (g.teacher.full_name or g.teacher.username) if g.teacher else None,
+            "schedule": g.schedule, "lesson_time": g.lesson_time,
+            "start_date": g.start_date.date().isoformat() if g.start_date else None,
+            "student_count": sum(1 for m in g.members if m.left_at is None),
+            "is_active": g.is_active,
+            "sessions": _calendar_sessions(g, slots_by_group.get(g.id, [])),
+        } for g in groups],
     }
 
 
