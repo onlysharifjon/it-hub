@@ -343,6 +343,7 @@
 [data-module="student_detail"],
 [data-module="parents"]           { --mod: var(--mod-students);      --mod-soft: var(--soft-indigo); }
 [data-module="groups"],
+[data-module="group_calendar"],
 [data-module="group_detail"]      { --mod: var(--mod-groups);        --mod-soft: var(--soft-cyan); }
 [data-module="today_attendance"],
 [data-module="notifications"]     { --mod: var(--mod-attendance);    --mod-soft: var(--soft-green); }

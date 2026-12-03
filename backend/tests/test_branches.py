@@ -174,3 +174,18 @@ def test_audit_and_activity_isolated(client, db, two):
     data = client.get("/audit-logs", headers=_auth(T["boss"], two["main"])).json()
     items = data if isinstance(data, list) else data.get("items", [])
     assert any(i.get("entity_type") == "payment" and i.get("entity_id") == pid for i in items)
+
+
+def test_week_calendar_is_branch_scoped(client, two):
+    """Ta'lim → Kalendar: filial xodimi faqat o'z filiali guruhlarini ko'radi."""
+    T = two["tok"]
+
+    def names(h):
+        r = client.get("/groups/week-calendar", headers=h)
+        assert r.status_code == 200, r.text
+        return sorted(g["name"] for g in r.json()["groups"])
+
+    assert names(_auth(T["thunt"])) == ["T-01"]
+    assert names(_auth(T["mhunt"])) == ["M-01"]
+    assert names(_auth(T["boss"], two["tash"])) == ["T-01"]
+    assert names(_auth(T["boss"])) == ["M-01", "T-01"]

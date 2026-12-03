@@ -308,6 +308,7 @@ export async function fetchGroups(params = {}) {
   return request(`/groups${q.toString() ? '?' + q : ''}`)
 }
 
+export async function fetchWeekCalendar()   { return request('/groups/week-calendar') }
 export async function getGroup(id)          { return request(`/groups/${id}`) }
 export async function createGroup(p)        { return request('/groups', { method: 'POST', body: JSON.stringify(p) }) }
 export async function updateGroup(id, p)    { return request(`/groups/${id}`, { method: 'PUT', body: JSON.stringify(p) }) }
