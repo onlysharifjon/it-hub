@@ -78,7 +78,7 @@ async function request(path, options = {}) {
     const err = await res.json().catch(() => ({ detail: res.statusText }))
     const msg = typeof err.detail === 'string'
       ? err.detail
-      : formatValidationDetail(err.detail) || 'Server xatosi'
+      : formatValidationDetail(err.detail) || (typeof err.message === 'string' && err.message) || 'Server xatosi'
     const error = Object.assign(new Error(msg), { status: res.status })
     if (err.detail && typeof err.detail === 'object') error.detail = err.detail
     throw error

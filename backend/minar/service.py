@@ -525,6 +525,19 @@ def act_game(db: Session, acc: MinarAccount, result: Any) -> tuple[int, str]:
         payload, eligible = games.finish(session, result)
         payload = {"game": session.game, **payload, "practice": games._state(session).get('practice') is True}
         session.finished_at = datetime.utcnow()
+    lightning = store_game_result(db, acc, rid, payload, eligible)
+    _commit(db)
+    if payload['practice']:
+        return 0, "Mashq yakunlandi. Mashq uchun XP, chaqmoq va coin berilmaydi."
+    if lightning:
+        return 0, f"Zo‘r natija! +{lightning}⚡ va +{C.XP_WIN} XP."
+    if eligible:
+        return 0, "Bugungi mukofotlar olindi. Mashqni davom ettir — ertaga yana ⚡ va XP olasan!"
+    return 0, games.GOAL_HINT.get(payload["game"], "Yaxshi urinish! Yana mashq qilib ko‘r.")
+
+
+def store_game_result(db, acc, rid, payload, eligible):
+    """Append one verified result under the caller’s account lock and transaction."""
     game = payload["game"]
     # Only immutable room/session state decides practice. Client claims cannot
     # turn a computer opponent into a rewarded multiplayer result.
@@ -533,17 +546,12 @@ def act_game(db: Session, acc: MinarAccount, result: Any) -> tuple[int, str]:
     payload["eligible"] = eligible
 
     today = today_key()
-    played = coin_scope(db, db.query(func.count(MinarResult.id)).filter(
-        MinarResult.account_id == acc.id, MinarResult.local_date == today,
-        MinarResult.game == game, MinarResult.award > 0), MinarResult).scalar() or 0
     award = 0
     # Reward counters use verified result payloads, never client-supplied values.
     today_rows = db.query(MinarResult).filter_by(account_id=acc.id,local_date=today,game=game).all()
     rewarded = sum(bool(json.loads(row.payload).get("lightning",0)) for row in today_rows)
     lightning = C.LIGHTNING_WIN if eligible and rewarded < C.DAILY_REWARDED_GAMES else 0
     payload["lightning"] = lightning
-    attempts = coin_scope(db, db.query(func.count(MinarResult.id)).filter(MinarResult.account_id == acc.id,
-        MinarResult.local_date == today, MinarResult.game == game), MinarResult).scalar() or 0
     xp = C.XP_WIN if lightning else 0
 
     db.add(MinarResult(
@@ -551,16 +559,7 @@ def act_game(db: Session, acc: MinarAccount, result: Any) -> tuple[int, str]:
         award=award, xp=xp, local_date=today, created_at=datetime.utcnow(),
     ))
     acc.xp += xp
-    if award:
-        _credit(db, acc, award, f"{C.GAME_TITLE[game]} yutug‘i", "game", f"game:{rid}")
-    _commit(db)
-    if practice:
-        return 0, "Mashq yakunlandi. Mashq uchun XP, chaqmoq va coin berilmaydi."
-    if lightning:
-        return 0, f"Zo‘r natija! +{lightning}⚡ va +{xp} XP."
-    if eligible:
-        return 0, "Bugungi mukofotlar olindi. Mashqni davom ettir — ertaga yana ⚡ va XP olasan!"
-    return 0, games.GOAL_HINT.get(game, "Yaxshi urinish! Yana mashq qilib ko‘r.")
+    return lightning
 
 
 # ── Reyting ─────────────────────────────────────────────────────────────────

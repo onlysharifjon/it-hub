@@ -1,0 +1,148 @@
+/* Guruh sahifasi → "Ustoz dueli" (GroupDuels.jsx). */
+
+.crm-duels {
+  background: var(--surface, var(--card, #fff));
+  border: 1px solid var(--border, #dbe2eb);
+  border-radius: 16px;
+  padding: clamp(16px,3vw,28px);
+  display: grid;
+  gap: 18px;
+  color: var(--text);
+}
+
+.crm-duels header,
+.crm-duels-heading,
+.crm-duels-code {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.crm-duels header {
+  justify-content: flex-start;
+}
+
+.crm-duels-symbol {
+  width: 50px;
+  height: 50px;
+  display: grid;
+  place-content: center;
+  background: linear-gradient(135deg,#153455,#07535a);
+  color: #adf6dd;
+  font-size: 21px;
+  font-weight: 900;
+  font-style: italic;
+  border-radius: 15px;
+}
+
+.crm-duels h3,
+.crm-duels h4,
+.crm-duels p,
+.crm-duels dl,
+.crm-duels dd {
+  margin: 0;
+}
+
+.crm-duels h3 {
+  font-size: 22px;
+}
+
+.crm-duels h4 {
+  font-size: 16px;
+}
+
+.crm-duels p,
+.crm-duels small,
+.crm-duels dt {
+  color: var(--text-muted, var(--text-secondary, #637182));
+  font-size: 13px;
+}
+
+.crm-duels-create {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(190px,100%),1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.crm-duels label {
+  display: grid;
+  gap: 5px;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.crm-duels input,
+.crm-duels select {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--surface, var(--card, #fff));
+  color: var(--text);
+  padding: 10px;
+  border: 1px solid var(--border, #cbd5e1);
+  border-radius: 8px;
+}
+
+.crm-duels-report {
+  display: grid;
+  gap: 13px;
+}
+
+.crm-duels-code {
+  border: 1px solid #46888c;
+  border-radius: 12px;
+  background: #102a3c;
+  color: #e9fffe;
+  padding: 13px 16px;
+}
+
+.crm-duels-code small {
+  color: #bce2de;
+  display: block;
+}
+
+.crm-duels-code strong {
+  font: 700 22px/1.6 monospace;
+  letter-spacing: .12em;
+  -webkit-user-select: all;
+  user-select: all;
+}
+
+.crm-duels-stats {
+  display: grid;
+  grid-template-columns: repeat(3,1fr);
+  border-block: 1px solid var(--border, #dbe2eb);
+  padding: 12px 0;
+  gap: 10px;
+}
+
+.crm-duels-stats dd {
+  font-size: 21px;
+  font-weight: 750;
+}
+
+.crm-duels-breakdown {
+  padding-left: 24px;
+  margin: 0;
+}
+
+.crm-duels-breakdown li {
+  padding: 8px 0;
+}
+
+.crm-duels-breakdown small {
+  display: block;
+}
+
+.crm-duels-breakdown meter {
+  width: 100%;
+  height: 7px;
+}
+
+.crm-duels .crm-duels-error {
+  color: var(--danger, #be303a);
+}

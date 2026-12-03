@@ -19,7 +19,7 @@ def setup(app, *, student: bool | None = None, admin: bool = True) -> None:
     import os
 
     from .errors import MinarError, minar_error_handler
-    from . import academy_models
+    from . import academy_models, arena_history, arena_classroom_models, arena_series_models, arena_record
     from . import models  # noqa: F401  (jadvallar Base.metadata ga qo'shilsin)
 
     if student is None:
@@ -35,6 +35,10 @@ def setup(app, *, student: bool | None = None, admin: bool = True) -> None:
         return response
 
     if student:
+        from .arena_classroom import student_router as classroom_student
+        from .arena_series import router as series_router
+        for arena_router in (arena_history.router, arena_record.router, series_router, classroom_student):
+            app.include_router(arena_router, prefix="/space", tags=["arena"])
         from .academy import router as academy_router
         app.include_router(academy_router, prefix="/space", tags=["academy"])
         from .router import router as student_router
@@ -42,6 +46,8 @@ def setup(app, *, student: bool | None = None, admin: bool = True) -> None:
         from .study_router import router as study_router
         app.include_router(study_router, prefix="/space", tags=["study"])
     if admin:
+        from .arena_classroom import staff_router as classroom_staff
+        app.include_router(classroom_staff, prefix="/space/admin", tags=["arena-staff"])
         from .academy import staff as academy_staff
         app.include_router(academy_staff, prefix="/space/admin", tags=["academy-staff"])
         from .admin import router as admin_router

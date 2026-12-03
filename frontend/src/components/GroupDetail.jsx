@@ -6,11 +6,12 @@ import {
   faArrowLeft, faChalkboardTeacher, faCalendarDay,
   faPlus, faTrash, faCheck, faXmark, faMinus,
   faUserGraduate, faChartBar, faTag, faBookOpen, faPaperPlane,
-  faVideo, faArrowRightToBracket, faArrowRightFromBracket, faAward,
+  faVideo, faArrowRightToBracket, faArrowRightFromBracket, faAward, faChalkboardUser,
 } from '@fortawesome/free-solid-svg-icons'
 import { fetchAttendance, saveAttendance, deleteAttendanceDate, getGroup, fetchNextLesson, fetchHomeworks, createHomework, fetchGroupCameraAttendance, tashkentToday, generateGroupCertificates, fetchGroupCertificates, fetchTariffs, updateMemberTariff } from '../api'
 import useConfirm from './ui/useConfirm'
 import GroupCertificates from './GroupCertificates'
+import GroupDuels from './GroupDuels'
 import HomeworkSubmissions from './HomeworkSubmissions'
 import { STAGE_COLORS, STAGE_LABELS } from '../constants/domain'
 import { tashkentNow } from '../utils/datetime'
@@ -510,7 +511,20 @@ export default function GroupDetail({ group: groupProp, onBack, currentUser }) {
             >
               <FontAwesomeIcon icon={faVideo} /> Kamera davomati
             </button>
+            {(isAdmin || currentUser?.role === 'teacher') && (
+              <button
+                className={`tab-btn ${mainTab === 'duels' ? 'active' : ''}`}
+                onClick={() => setMainTab('duels')}
+              >
+                <FontAwesomeIcon icon={faChalkboardUser} /> Ustoz dueli
+              </button>
+            )}
           </div>
+
+          {/* ── Ustoz dueli tab ── */}
+          {mainTab === 'duels' && (isAdmin || currentUser?.role === 'teacher') && (
+            <GroupDuels key={groupProp.id} group={group} />
+          )}
 
           {/* ── Camera attendance tab ── */}
           {mainTab === 'camera' && (

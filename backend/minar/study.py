@@ -80,11 +80,11 @@ def pathway(db, acc):
             'content':by_lesson.get(l.id, [])} for l in lessons], 'content':content}
 
 
-def quiz_questions(db, acc, seed, peer=None, count=5):
+def quiz_questions(db, acc, seed, peer=None, count=5, *, peers=()):
     rows = visible_query(db, acc).join(models.Lesson, MinarContent.lesson_id == models.Lesson.id) \
         .order_by(models.Lesson.lesson_number.desc(), MinarContent.position).all()
-    if peer is not None:
-        allowed = {c.id for c in visible_query(db, peer).all()}
+    for participant in ([peer] if peer is not None else []) + list(peers):
+        allowed = {c.id for c in visible_query(db, participant).all()}
         rows = [c for c in rows if c.id in allowed]
     rng = random.Random(seed)
     pool, seen = [], set()
@@ -98,7 +98,7 @@ def quiz_questions(db, acc, seed, peer=None, count=5):
         if len(pool) >= count:
             break
     if len(pool) < count:
-        raise MinarError(409, 'Guruh mavzulari bo‘yicha kamida 5 ta savol tayyor bo‘lishi kerak. Kurslarim bo‘limini tekshir.')
+        raise MinarError(409, f'Guruh mavzulari bo‘yicha kamida {count} ta savol tayyor bo‘lishi kerak. Kurslarim bo‘limini tekshir.')
     result=[]
     for q in rng.sample(pool, count):
         order=list(range(len(q['options'])));rng.shuffle(order)
