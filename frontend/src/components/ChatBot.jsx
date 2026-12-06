@@ -6,7 +6,7 @@ import {
   faComments, faMagnifyingGlass, faUserGraduate, faUserTie, faCircleQuestion,
   faCircleCheck, faCircleXmark, faPaperPlane, faInbox, faArrowLeft,
 } from '@fortawesome/free-solid-svg-icons'
-import { fetchBotChats, fetchBotChatMessages } from '../api'
+import { fetchBotChats, fetchBotChatMessages, getBranchId } from '../api'
 import { tashkentDate, tashkentToday } from '../utils/datetime'
 
 const KIND_META = {
@@ -52,7 +52,9 @@ function fmtListTime(iso) {
     : d.toLocaleDateString('uz-UZ', { day: '2-digit', month: '2-digit' })
 }
 
-export default function ChatBot() {
+export default function ChatBot({ currentUser }) {
+  // Bosh admin "Barcha filiallar" rejimida — har suhbat qaysi filialniki ekanini ko'rsatamiz
+  const showBranch = !currentUser?.branch_id && !getBranchId()
   const [chats, setChats] = useState([])
   const [loadingChats, setLoadingChats] = useState(true)
   const [search, setSearch] = useState('')
@@ -152,6 +154,9 @@ export default function ChatBot() {
                       )}
                       <span className="chatbot-chat-preview-text">{stripTags(c.last_text) || '—'}</span>
                     </div>
+                    {showBranch && c.branch_name && (
+                      <div className="chatbot-chat-branch text-muted" style={{ fontSize: 11, marginTop: 2 }}>{c.branch_name}</div>
+                    )}
                   </div>
                 </button>
               )
@@ -179,7 +184,7 @@ export default function ChatBot() {
                       </div>
                       <div>
                         <div style={{ fontWeight: 700, fontSize: 14.5 }}>{activeChat.display_name}</div>
-                        <div className="text-muted" style={{ fontSize: 12 }}>{meta.label} · chat ID: {activeChat.chat_id}</div>
+                        <div className="text-muted" style={{ fontSize: 12 }}>{meta.label} · chat ID: {activeChat.chat_id}{activeChat.branch_name ? ` · ${activeChat.branch_name}` : ''}</div>
                       </div>
                     </>
                   )

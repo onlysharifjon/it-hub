@@ -89,20 +89,30 @@ class BotMessage(BotBase):
     message_type = Column(String(30), default="text")
     sent_ok = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+    # Suhbat filiali (CRM branches.id) — backend/bot_branches.py yozadi; NULL — aniqlanmagan
+    branch_id = Column(Integer, nullable=True, index=True)
 
 
 def log_bot_message(chat_id, direction: str, text: str = None, message_type: str = "auto_notify",
-                     sent_ok: bool = True, full_name: str = None, username: str = None) -> None:
+                     sent_ok: bool = True, full_name: str = None, username: str = None,
+                     branch_id: int = None) -> None:
     """CRM'dan yuborilgan avtomatik xabarni jurnalga yozadi (Chatbot inbox uchun).
+    Xabar suhbat filiali bilan saqlanadi (Toshkent/Buxoro inbox'lari alohida).
     Jurnalga yozib bo'lmasa ham asosiy oqim (xabar yuborish) to'xtamasligi kerak."""
     if not chat_id:
         return
+    if branch_id is None:
+        try:
+            from .bot_branches import resolve_chat_branch
+            branch_id = resolve_chat_branch(chat_id)
+        except Exception:
+            branch_id = None
     db = BotSessionLocal()
     try:
         db.add(BotMessage(
             chat_id=int(chat_id), direction=direction, text=text,
             full_name=full_name, username=username,
-            message_type=message_type, sent_ok=sent_ok,
+            message_type=message_type, sent_ok=sent_ok, branch_id=branch_id,
         ))
         db.commit()
     except Exception:

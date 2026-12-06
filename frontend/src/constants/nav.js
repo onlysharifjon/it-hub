@@ -150,8 +150,9 @@ export function hasPerm(perms, perm) {
 }
 
 /** Rolga (va moliya huquqlariga) ko'rinadigan guruh/elementlar (bo'sh guruhlar tushib qoladi). */
-/** Telegram bot sahifalari — bot faqat asosiy filialga ulangan. */
-export const BOT_PAGES = ['bot_admin', 'chatbot']
+/** Telegram bot boshqaruvi — bot xodimlari/sozlamalari faqat asosiy filialniki.
+ *  Chatbot inbox esa har filialda ochiladi (faqat o'z filiali suhbatlari). */
+export const BOT_PAGES = ['bot_admin']
 
 /** Asosiy bo'lmagan filial xodimi (branch_is_default === false) bot sahifalarini ko'rmaydi. */
 export function hideBotPages(groups, user) {

@@ -24,7 +24,7 @@ from sqlalchemy import func, extract, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload, joinedload
 
-from . import models, schemas, core_calc, bot_client, work_center, tz, branching
+from . import models, schemas, core_calc, bot_client, bot_branches, work_center, tz, branching
 from .finance import service as finance_service
 from .database import get_db
 from .models import UserRole
@@ -492,8 +492,9 @@ def require_bot_admin(user: models.User = Depends(require_admin)) -> models.User
     return user
 
 
-def require_bot_hunter(user: models.User = Depends(require_hunter)) -> models.User:
-    _bot_branch_guard(user)
+def require_chatbot_user(user: models.User = Depends(require_hunter)) -> models.User:
+    """Chatbot inbox — har bir filial xodimi ochadi, lekin faqat o'z filiali
+    suhbatlarini ko'radi (backend/bot_branches.py)."""
     return user
 
 
@@ -9919,10 +9920,24 @@ def list_bot_employees(actor: models.User = Depends(require_bot_admin)):
         db.close()
 
 
+@_on_startup
+def _bot_messages_branch_column():
+    """bot.db: `bot_messages.branch_id` ustuni + eski xabarlarni filialga ajratish."""
+    bot_branches.ensure_bot_branch_column()
+
+
+def _chatbot_branch_scope(db: Session) -> Optional[int]:
+    """Chatbot uchun joriy filial: filial xodimi — o'z filiali; bosh admin — tanlangan
+    filial (X-Branch-Id) yoki None ("Barcha filiallar")."""
+    return branching.current_branch_id(db)
+
+
 @app.get("/bot/chats", response_model=List[schemas.BotChatRead])
 def list_bot_chats(search: Optional[str] = Query(None), db: Session = Depends(get_db),
-                    actor: models.User = Depends(require_bot_hunter)):
-    """Bot orqali xabar almashilgan barcha suhbatlar — oxirgi xabar bilan, Chatbot inbox uchun."""
+                    actor: models.User = Depends(require_chatbot_user)):
+    """Bot orqali xabar almashilgan suhbatlar — oxirgi xabar bilan, Chatbot inbox uchun.
+    Faqat joriy filial suhbatlari (Toshkent xodimi — Toshkent, Buxoro — Buxoro)."""
+    scope = _chatbot_branch_scope(db)
     bdb = bot_client.BotSessionLocal()
     try:
         sub = (
@@ -9942,12 +9957,32 @@ def list_bot_chats(search: Optional[str] = Query(None), db: Session = Depends(ge
         )
         chat_ids = [m.chat_id for m, _ in rows]
 
+        # Saqlangan filial: suhbatning oxirgi filiali aniq yozilgan xabari
+        stored = {}
+        if chat_ids:
+            for cid, bid in (
+                bdb.query(bot_client.BotMessage.chat_id, bot_client.BotMessage.branch_id)
+                .filter(bot_client.BotMessage.branch_id.isnot(None))
+                .order_by(bot_client.BotMessage.id)
+                .all()
+            ):
+                stored[cid] = bid
+        chat_branch = bot_branches.resolve_chat_branches(db, bdb, chat_ids, stored)
+        if scope is not None:
+            rows = [(m, cnt) for m, cnt in rows if chat_branch.get(m.chat_id) == scope]
+            chat_ids = [m.chat_id for m, _ in rows]
+
+        branch_names = dict(
+            db.query(models.Branch.id, models.Branch.name).all()
+        )
+
         students_by_tid = {}
         if chat_ids:
-            for s in db.query(models.Student).filter(
-                models.Student.telegram_user_id.in_([str(c) for c in chat_ids])
-            ).all():
-                students_by_tid[str(s.telegram_user_id)] = s
+            with branching.unscoped(db):
+                for s in db.query(models.Student).filter(
+                    models.Student.telegram_user_id.in_([str(c) for c in chat_ids])
+                ).all():
+                    students_by_tid[str(s.telegram_user_id)] = s
 
         employees_by_tid = {}
         if chat_ids:
@@ -9971,10 +10006,12 @@ def list_bot_chats(search: Optional[str] = Query(None), db: Session = Depends(ge
                 s_low = search.lower()
                 if s_low not in display_name.lower() and search not in str(m.chat_id):
                     continue
+            bid = chat_branch.get(m.chat_id)
             out.append(schemas.BotChatRead(
                 chat_id=m.chat_id, display_name=display_name, kind=kind,
                 last_text=m.text, last_direction=m.direction, last_sent_ok=m.sent_ok,
                 last_at=m.created_at, message_count=cnt,
+                branch_id=bid, branch_name=branch_names.get(bid),
             ))
         return out
     finally:
@@ -9983,10 +10020,23 @@ def list_bot_chats(search: Optional[str] = Query(None), db: Session = Depends(ge
 
 @app.get("/bot/chats/{chat_id}/messages", response_model=List[schemas.BotMessageRead])
 def list_bot_chat_messages(chat_id: int, page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
-                            actor: models.User = Depends(require_bot_hunter)):
-    """Bitta suhbatning xabarlar tarixi (eskidan yangiga qarab)."""
+                            db: Session = Depends(get_db),
+                            actor: models.User = Depends(require_chatbot_user)):
+    """Bitta suhbatning xabarlar tarixi (eskidan yangiga qarab). Boshqa filial
+    suhbati — 404 (borligini ham bildirmaymiz)."""
+    scope = _chatbot_branch_scope(db)
     bdb = bot_client.BotSessionLocal()
     try:
+        if scope is not None:
+            last_stored = (
+                bdb.query(bot_client.BotMessage.branch_id)
+                .filter(bot_client.BotMessage.chat_id == chat_id, bot_client.BotMessage.branch_id.isnot(None))
+                .order_by(bot_client.BotMessage.id.desc())
+                .limit(1).scalar()
+            )
+            branch = bot_branches.resolve_chat_branches(db, bdb, [chat_id], {chat_id: last_stored}).get(chat_id)
+            if branch != scope:
+                raise HTTPException(status_code=404, detail="Suhbat topilmadi")
         q = (
             bdb.query(bot_client.BotMessage)
             .filter(bot_client.BotMessage.chat_id == chat_id)

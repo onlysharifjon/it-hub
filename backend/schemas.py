@@ -1892,6 +1892,8 @@ class BotChatRead(BaseModel):
     last_sent_ok: bool = True
     last_at: Optional[datetime] = None
     message_count: int = 0
+    branch_id: Optional[int] = None    # suhbat filiali (Toshkent/Buxoro inbox'lari alohida)
+    branch_name: Optional[str] = None
 
 
 class BotMessageRead(BaseModel):

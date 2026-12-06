@@ -416,7 +416,7 @@ function App() {
           {activePage === 'academic' && <Academic currentUser={currentUser} />}
           {activePage === 'feedbacks' && <FeedbackInbox currentUser={currentUser} />}
           {activePage === 'notifications' && <Notifications />}
-          {activePage === 'chatbot' && <ChatBot />}
+          {activePage === 'chatbot' && <ChatBot currentUser={currentUser} />}
           {activePage === 'parents' && <Parents currentUser={currentUser} />}
           {activePage === 'parent_engagement' && <ParentEngagement />}
           {activePage === 'space_study' && <SpaceWorkflows currentUser={currentUser}/>}

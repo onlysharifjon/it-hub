@@ -88,6 +88,9 @@ class BotMessage(Base):
     message_type: Mapped[str] = mapped_column(String(30), default="text")  # text|photo|command|other|auto_notify
     sent_ok: Mapped[bool] = mapped_column(Boolean, default=True)  # "out" uchun: yetkazildimi
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+    # Suhbat filiali (CRM branches.id). Bot o'zi yozmaydi — CRM backend startup'da ustunni
+    # qo'shadi va bo'sh qatorlarni to'ldiradi; Chatbot inbox filialni jonli aniqlaydi.
+    branch_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
 
 
 class ParentLink(Base):
