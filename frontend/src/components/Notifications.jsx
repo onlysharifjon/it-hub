@@ -113,7 +113,7 @@ export default function Notifications() {
       ),
     },
     {
-      key: 'full_name', header: 'Talaba', sortable: true,
+      key: 'full_name', header: 'Talaba', sortable: true, mobile: 'primary',
       render: s => (
         <>
           <strong>{s.full_name}</strong>

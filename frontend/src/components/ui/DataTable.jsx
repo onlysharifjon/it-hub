@@ -27,8 +27,14 @@ import { EmptyState, ErrorState, TableSkeleton } from './States'
  *   sortable?: bool,           // saralash mumkinmi
  *   sortValue?: (row) => any,  // client saralash uchun qiymat (default: row[key])
  *   align?: 'left'|'right'|'center',
- *   width?, className?, hideable?: bool
+ *   width?, className?, hideable?: bool,
+ *   mobile?: 'primary'|'hide', // telefon kartochkasida: sarlavha qatori / yashirish
+ *   mobileLabel?: string,      // header matn bo'lmasa (JSX) — kartochkadagi yorliq
  * }]
+ *
+ * Telefonda (≤640px) jadval kartochkalarga aylanadi: har bir katak o'z ustun
+ * nomi (`data-label`) bilan alohida qatorda, amallar kartochka pastida.
+ * `mobileCards={false}` — eski gorizontal aylantiriladigan jadval.
  */
 export default function DataTable({
   columns,
@@ -52,6 +58,7 @@ export default function DataTable({
   scroll = false,                // true — jadval o'z ichida aylanadi, sarlavha yopishadi
   toolbar = null,                // jadval ustidagi qo'shimcha boshqaruv
   className = '',
+  mobileCards = true,             // telefonda kartochka ko'rinishi
 }) {
   // Client rejimidagi saralash holati (server rejimida `sort` prop ishlatiladi)
   const [localSort, setLocalSort] = useState(null)
@@ -120,6 +127,12 @@ export default function DataTable({
     return <EmptyState {...empty} />
   }
 
+  // Telefon kartochkasi sarlavhasi: aniq belgilanmagan bo'lsa — birinchi
+  // ma'noli ustun (raqam "#", amallar va yashirilganlardan tashqari).
+  const primaryKey = columns.some(c => c.mobile === 'primary') ? null
+    : columns.find(c => c.mobile !== 'hide' && c.className !== 'actions' && c.key !== 'actions'
+        && c.header !== '#' && cellLabel(c))?.key
+
   const densityClass = density === 'compact' ? 'is-compact' : density === 'relaxed' ? 'is-relaxed' : ''
 
   return (
@@ -147,7 +160,7 @@ export default function DataTable({
           )}
         </div>
       )}
-      <div className={`table-wrap ${scroll ? 'is-scroll' : ''} ${className}`.trim()}>
+      <div className={`table-wrap ${scroll ? 'is-scroll' : ''} ${mobileCards ? 'has-mobile-cards' : ''} ${className}`.trim()}>
         <table className={`data-table ${stickyHeader ? 'has-sticky-head' : ''} ${densityClass}`.trim()}>
           <thead>
             <tr>
@@ -188,7 +201,8 @@ export default function DataTable({
                   <td
                     key={col.key}
                     style={{ textAlign: col.align }}
-                    className={col.className}
+                    className={cellClass(col, col.key === primaryKey)}
+                    data-label={cellLabel(col)}
                   >
                     {col.render ? col.render(row, i) : row[col.key]}
                   </td>
@@ -211,6 +225,17 @@ export default function DataTable({
       {clientMeta && <Pagination meta={clientMeta} onPageChange={setClientPage} />}
     </>
   )
+}
+
+// Kartochkadagi yorliq: matnli sarlavha yoki aniq berilgan mobileLabel
+function cellLabel(col) {
+  if (col.mobileLabel != null) return col.mobileLabel || undefined
+  return typeof col.header === 'string' && col.header.trim() ? col.header : undefined
+}
+
+function cellClass(col, autoPrimary = false) {
+  const mobile = col.mobile === 'primary' || autoPrimary ? 'm-primary' : col.mobile === 'hide' ? 'm-hide' : ''
+  return `${col.className || ''} ${mobile}`.trim() || undefined
 }
 
 const DENSITIES = [

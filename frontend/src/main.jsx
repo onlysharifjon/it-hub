@@ -7,6 +7,8 @@ import './design.css'
 import './workspace.css'
 import './studio.css'
 import './auth.css'
+// Telefon moslashuvi — oxirida, oldingi qoidalarni bosishi uchun
+import './mobile.css'
 
 // Mavzu React'dan OLDIN o'rnatiladi (index.html dagi skript allaqachon
 // atributni qo'ygan; bu yerda OS/boshqa-tab kuzatuvchilari ulanadi).

@@ -225,11 +225,11 @@ export default function Students({ currentUser, onOpenStudent } = {}) {
   const meta = data.meta
 
   const studentColumns = [
-    { key: 'index', header: '#', width: 52, className: 'text-muted',
+    { key: 'index', header: '#', width: 52, className: 'text-muted', mobile: 'hide',
       render: (_s, i) => (page - 1) * 20 + i + 1 },
-    { key: 'full_name', header: 'Ism Familiya', sortable: true, width: 190,
+    { key: 'full_name', header: 'Ism Familiya', sortable: true, width: 190, mobile: 'primary',
       render: s => <PersonName name={s.full_name} /> },
-    { key: 'phone1', header: <><FontAwesomeIcon icon={faPhone} /> Telefon</>, sortable: true,
+    { key: 'phone1', header: <><FontAwesomeIcon icon={faPhone} /> Telefon</>, mobileLabel: 'Telefon', sortable: true,
       sortValue: s => s.phone1,
       render: s => <a href={`tel:${s.phone1}`} onClick={e => e.stopPropagation()}>{s.phone1}</a> },
     { key: 'parents', header: 'Ota-ona',
@@ -267,7 +267,7 @@ export default function Students({ currentUser, onOpenStudent } = {}) {
       render: s => <SourceBadge source={s.source} /> },
     { key: 'created_at', header: "Qo'shilgan", sortable: true,
       render: s => <span className="text-muted cell-sm">{fmtDate(s.created_at)}</span> },
-    { key: 'updated_at', header: 'Yangilangan', sortable: true,
+    { key: 'updated_at', header: 'Yangilangan', sortable: true, mobile: 'hide',
       render: s => <span className="text-muted cell-sm">{fmtDate(s.updated_at)}</span> },
     { key: 'is_active', header: 'Holat', sortable: true,
       render: s => tab === 'demo'

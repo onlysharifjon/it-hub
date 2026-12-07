@@ -1,0 +1,120 @@
+/* ─────────────────────────────────────────────────────────────────────────
+   Telefon uchun moslashuv (≤768px / ≤640px).
+   Boshqa stil fayllaridan KEYIN yuklanadi (main.jsx) — shu sababli bu yerdagi
+   qoidalar oldingi desktop/planshet qoidalarini aniq ustunlik bilan bosadi.
+   Faqat kichik ekranlarga ta'sir qiladi; desktop ko'rinish o'zgarmaydi.
+   ───────────────────────────────────────────────────────────────────────── */
+
+@media (max-width: 768px) {
+  /* Sahifa sarlavhasi: mobil'da ustun bo'lib turadi, lekin `.studio-intro`
+     `align-items: center` bergani uchun sarlavha matni gorizontal markazga
+     surilib qolardi (chapdan 50–90px bo'sh joy). Doim chapga tekislaymiz. */
+  .page-header,
+  .page-header.studio-intro { flex-direction: column; align-items: stretch; }
+  .page-header > div:first-child { width: 100%; min-width: 0; text-align: left; }
+  .page-header h1 { flex-wrap: wrap; }
+
+  /* Sarlavha amallari (filtr selectlari + tugmalar) — o'ralib, bir tekis */
+  .page-header .header-actions { flex-wrap: wrap; gap: 8px; }
+  .page-header .header-actions > .header-actions { width: 100%; }
+
+  /* Uzun tablar qatori — siqilmasin, gorizontal aylansin */
+  .studio-tabs, .tab-bar { overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .studio-tabs::-webkit-scrollbar, .tab-bar::-webkit-scrollbar { display: none; }
+  .studio-tabs > *, .tab-bar > * { flex-shrink: 0; }
+
+  /* Modallar telefonda deyarli butun ekran */
+  .modal { width: calc(100vw - 16px) !important; max-width: calc(100vw - 16px) !important; max-height: calc(100dvh - 16px); }
+  .modal-body { overflow-y: auto; }
+}
+
+@media (max-width: 640px) {
+  /* ── Topbar: 390px ekranda avatar chetdan chiqib ketardi ── */
+  .topbar { gap: 8px; padding: 0 12px; }
+  .topbar-clock { display: none; }
+  .topbar-quick-label, .topbar-quick-caret { display: none; }
+  .topbar-quick > .button.small { width: 36px; min-width: 36px; height: 36px; min-height: 36px; padding: 0; justify-content: center; }
+  .topbar-actions { gap: 6px; margin-left: auto; }
+  .topbar-actions > * { flex-shrink: 0; }
+  .topbar-dropdown { right: auto; left: 0; max-width: calc(100vw - 24px); }
+
+  /* Sahifa chetlari biroz ixchamroq */
+  .page { padding: 20px 12px 32px; }
+
+  /* Katta raqamlar KPI kartadan toshmasin */
+  .ui-metric-value, .kpi-value, .stat-value { overflow-wrap: anywhere; }
+  .summary-item { min-width: 0; }
+  .summary-item > strong { font-size: 20px; flex-wrap: wrap; overflow-wrap: anywhere; }
+
+  /* Zichlik almashtirgichi telefonda ma'nosiz (kartochka ko'rinishi) */
+  .table-toolbar .segmented[aria-label="Jadval zichligi"] { display: none; }
+  .table-toolbar:not(:has(> :not(.spacer):not(.segmented))) { display: none; }
+
+  /* ── DataTable → kartochkalar ──────────────────────────────────────────
+     11 ustunli jadval 356px ekranda gorizontal aylanar, o'ngga yopishgan
+     "Amallar" ustuni esa ekranning yarmini egallab ismni yopib qo'yardi.
+     Endi har bir qator — kartochka: yorliq chapda, qiymat o'ngda. */
+  .table-wrap.has-mobile-cards { overflow: visible; border: 0; background: transparent; box-shadow: none; border-radius: 0; }
+  .table-wrap.has-mobile-cards > .data-table,
+  .table-wrap.has-mobile-cards > .data-table > tbody { display: block; width: 100%; min-width: 0 !important; }
+  .table-wrap.has-mobile-cards > .data-table > thead { display: none; }
+  .table-wrap.has-mobile-cards > .data-table > tbody > tr {
+    display: flex; flex-direction: column;
+    margin: 0 0 10px; padding: 12px 14px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+  }
+  .table-wrap.has-mobile-cards > .data-table > tbody > tr:last-child { margin-bottom: 0; }
+  .table-wrap.has-mobile-cards > .data-table > tbody > tr > td {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    width: auto !important; min-width: 0; max-width: none;
+    padding: 7px 0 !important; border: 0 !important;
+    text-align: right !important; white-space: normal;
+    background: transparent !important; box-shadow: none !important;
+    position: static !important;
+    overflow-wrap: anywhere;
+  }
+  .table-wrap.has-mobile-cards > .data-table > tbody > tr > td + td { border-top: 1px dashed var(--border) !important; }
+  .table-wrap.has-mobile-cards > .data-table > tbody > tr > td[data-label]::before {
+    content: attr(data-label);
+    flex: 0 0 auto; max-width: 45%;
+    color: var(--muted); font-size: 12px; font-weight: 500; text-align: left;
+  }
+  /* Yorlig'i yo'q katak (avatar, belgi va h.k.) — chapga tekis */
+  .table-wrap.has-mobile-cards > .data-table > tbody > tr > td:not([data-label]) { justify-content: flex-start; text-align: left !important; }
+  /* Asosiy ustun (ism) — kartochka sarlavhasi */
+  .table-wrap.has-mobile-cards > .data-table > tbody > tr > td.m-primary {
+    order: -1; justify-content: flex-start; text-align: left !important;
+    font-size: 15px; padding-top: 0 !important; border-top: 0 !important;
+  }
+  .table-wrap.has-mobile-cards > .data-table > tbody > tr > td.m-primary::before { display: none; }
+  .table-wrap.has-mobile-cards > .data-table > tbody > tr > td.m-primary + td { border-top: 1px dashed var(--border) !important; }
+  .table-wrap.has-mobile-cards > .data-table > tbody > tr > td.m-hide { display: none; }
+  /* Qiymat tomoni siqila olsin (uzun matn/badge'lar kartochkadan chiqmasin) */
+  .table-wrap.has-mobile-cards > .data-table > tbody > tr > td > * { min-width: 0; max-width: 100%; }
+  .table-wrap.has-mobile-cards td .cell-chips,
+  .table-wrap.has-mobile-cards td .cell-inline { flex-wrap: wrap; justify-content: flex-end; }
+  .table-wrap.has-mobile-cards td .ui-badge { white-space: normal; max-width: 100%; text-align: left; }
+  .table-wrap.has-mobile-cards td.m-primary .cell-chips,
+  .table-wrap.has-mobile-cards td.m-primary .cell-inline { justify-content: flex-start; }
+  /* Amallar — kartochka pastida, to'liq ko'rinadi */
+  .table-wrap.has-mobile-cards > .data-table > tbody > tr > td.actions {
+    order: 99; justify-content: flex-end; flex-wrap: wrap;
+    margin-top: 4px; padding-top: 10px !important;
+    border-top: 1px solid var(--border) !important;
+  }
+  .table-wrap.has-mobile-cards > .data-table > tbody > tr > td.actions::before { display: none; }
+  .table-wrap.has-mobile-cards > .data-table > tbody > tr > td.actions:empty { display: none; }
+  .table-wrap.has-mobile-cards td.actions .row-actions { flex-wrap: wrap; justify-content: flex-end; gap: 6px; opacity: 1; }
+  .table-wrap.has-mobile-cards td.actions .btn-icon { width: 38px; height: 38px; opacity: 1; }
+  /* Bo'sh holat qatori */
+  .table-wrap.has-mobile-cards > .data-table > tbody > tr > td[colspan] { justify-content: center; text-align: center !important; }
+  .table-wrap.has-mobile-cards > .data-table > tbody > tr:has(> td[colspan]) { border-style: dashed; }
+
+  /* DataTable bo'lmagan oddiy jadvallar: kesilmasin, gorizontal aylansin */
+  .table-wrap:not(.has-mobile-cards) { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+}
+
+@media (max-width: 420px) {
+  .page { padding-left: 10px; padding-right: 10px; }
+  .page-header h1 { font-size: 1.25rem; }
+}

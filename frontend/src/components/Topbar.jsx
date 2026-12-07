@@ -139,9 +139,9 @@ export default function Topbar({ currentUser, activePage, onNavigate, onAvatarUp
 
           {quickActions.length > 0 && (
             <div className="topbar-quick" ref={quickRef}>
-              <button className="button small" onClick={() => setQuickOpen(v => !v)} aria-expanded={quickOpen}>
-                <FontAwesomeIcon icon={faPlus} /> Yangi
-                <FontAwesomeIcon icon={faChevronDown} style={{ fontSize: 10 }} />
+              <button className="button small" onClick={() => setQuickOpen(v => !v)} aria-expanded={quickOpen} aria-label="Yangi qo'shish">
+                <FontAwesomeIcon icon={faPlus} /> <span className="topbar-quick-label">Yangi</span>
+                <FontAwesomeIcon icon={faChevronDown} className="topbar-quick-caret" style={{ fontSize: 10 }} />
               </button>
               {quickOpen && (
                 <div className="topbar-dropdown">
