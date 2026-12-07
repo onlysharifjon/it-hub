@@ -24,7 +24,7 @@ from ..models import UserRole
 from . import auth as student_auth
 from . import catalog as C
 from . import notify
-from .models import MinarAccount, MinarPurchase, MinarStock, MinarLedger
+from .models import MinarAccount, MinarPurchase, MinarStock, MinarLedger, MinarSpaceLock
 
 router = APIRouter()
 _bearer = HTTPBearer(auto_error=False)
@@ -95,6 +95,9 @@ def _create(db: Session, student: models.Student, user: models.User, course: Opt
     )
     db.add(acc)
     db.flush()
+    if _locked_scopes_for(db, student.id):
+        acc.is_active = False
+        acc.bulk_suspended = True
     _audit(db, user, "create", acc.id, {"student_id": student.id, "course": course})
     return {"student_id": student.id, "full_name": student.full_name, "group": group.name if group else None,
             "login_id": acc.login_id, "password": plain, "course": course}
@@ -164,6 +167,7 @@ def list_accounts(group_id: Optional[int] = Query(None), q: Optional[str] = Quer
             "login_id": acc.login_id, "course": acc.course, "course_override":acc.course_override, "age_band":acc.age_band, "is_active": acc.is_active,
             # Akkaunt yoqilgan, lekin talaba arxivda/nofaol bo'lsa o'quvchi kira olmaydi ("Akkaunt faol emas")
             "student_inactive": bool(st.is_archived or not st.is_active), "is_test": acc.is_test,
+            "bulk_suspended": bool(acc.bulk_suspended),
             "can_login": student_auth.account_usable(acc, st),
             "locked": bool(acc.locked_until and acc.locked_until > now),
             "xp": acc.xp, "streak": acc.streak,
@@ -214,6 +218,133 @@ def create_accounts_bulk(payload: BulkCreate, db: Session = Depends(get_db), use
         created.append(item)
     db.commit()
     return {"created": created, "count": len(created)}
+
+
+# ── Space kirishini ommaviy o'chirish / yoqish (hammasi yoki guruh bo'yicha) ──────
+
+ALL_SCOPE = "all"
+
+
+def _group_scope(group_id: int) -> str:
+    return f"group:{group_id}"
+
+
+def _member_ids(db: Session, group_id: int):
+    return db.query(models.GroupStudent.student_id).filter(
+        models.GroupStudent.group_id == group_id, models.GroupStudent.left_at.is_(None))
+
+
+def _locked_scopes_for(db: Session, student_id: int) -> List[str]:
+    """Talabani qamrab olgan faol qulflar (hammasi yoki u a'zo bo'lgan guruh)."""
+    out = []
+    for lock in db.query(MinarSpaceLock).all():
+        if lock.scope == ALL_SCOPE:
+            out.append(lock.scope)
+        elif lock.group_id and db.query(models.GroupStudent.id).filter(
+                models.GroupStudent.group_id == lock.group_id, models.GroupStudent.student_id == student_id,
+                models.GroupStudent.left_at.is_(None)).first():
+            out.append(lock.scope)
+    return out
+
+
+def _suspend(db: Session, query) -> int:
+    """Faol akkauntlarni o'chiradi, sessiya va QR tokenlarini bekor qiladi."""
+    count = 0
+    for acc in query.filter(MinarAccount.is_active.is_(True)).all():
+        acc.is_active = False
+        acc.bulk_suspended = True
+        student_auth.revoke_sessions(db, acc.id)
+        count += 1
+    return count
+
+
+def _restore_uncovered(db: Session) -> int:
+    """Endi hech qaysi qulf qamramaydigan, ommaviy o'chirilgan akkauntlarni qayta yoqadi."""
+    locks = db.query(MinarSpaceLock).all()
+    if any(l.scope == ALL_SCOPE for l in locks):
+        return 0
+    query = db.query(MinarAccount).filter(MinarAccount.bulk_suspended.is_(True))
+    locked_groups = [l.group_id for l in locks if l.group_id]
+    if locked_groups:
+        covered = db.query(models.GroupStudent.student_id).filter(
+            models.GroupStudent.group_id.in_(locked_groups), models.GroupStudent.left_at.is_(None))
+        query = query.filter(~MinarAccount.student_id.in_(covered))
+    count = 0
+    for acc in query.all():
+        acc.is_active = True
+        acc.bulk_suspended = False
+        acc.failed_attempts = 0
+        acc.locked_until = None
+        count += 1
+    return count
+
+
+def _lock_state(db: Session) -> dict:
+    locks = db.query(MinarSpaceLock).order_by(MinarSpaceLock.created_at).all()
+    by_id = {u.id: u for u in db.query(models.User).filter(
+        models.User.id.in_([l.created_by_id for l in locks if l.created_by_id])).all()} if locks else {}
+    group_names = {g.id: g.name for g in db.query(models.Group).filter(
+        models.Group.id.in_([l.group_id for l in locks if l.group_id])).all()} if locks else {}
+
+    def who(lock):
+        u = by_id.get(lock.created_by_id)
+        return (getattr(u, "full_name", None) or getattr(u, "username", None)) if u else None
+
+    all_lock = next((l for l in locks if l.scope == ALL_SCOPE), None)
+    return {
+        "all": bool(all_lock),
+        "all_since": tz.isoformat(all_lock.created_at) if all_lock else None,
+        "all_by": who(all_lock) if all_lock else None,
+        "groups": [{"group_id": l.group_id, "name": group_names.get(l.group_id, f"#{l.group_id}"),
+                    "since": tz.isoformat(l.created_at), "by": who(l)} for l in locks if l.group_id],
+        "suspended": db.query(MinarAccount.id).filter(MinarAccount.bulk_suspended.is_(True)).count(),
+        "active": db.query(MinarAccount.id).filter(MinarAccount.is_active.is_(True)).count(),
+    }
+
+
+class SpaceLockRequest(BaseModel):
+    group_id: Optional[int] = None    # None — barcha Space akkauntlari
+    locked: bool
+
+
+@router.get("/space-lock")
+def space_lock_state(db: Session = Depends(get_db), user: models.User = Depends(staff_user)):
+    return _lock_state(db)
+
+
+@router.post("/space-lock")
+def set_space_lock(payload: SpaceLockRequest, db: Session = Depends(get_db),
+                   user: models.User = Depends(staff_user)):
+    """Space kirishini o'chirish/yoqish. O'chirilganda login-parol, QR va ochiq sessiyalar ishlamaydi."""
+    if payload.group_id is not None:
+        group = db.query(models.Group).filter(models.Group.id == payload.group_id).first()
+        if not group:
+            raise HTTPException(status_code=404, detail="Guruh topilmadi")
+        scope = _group_scope(group.id)
+    else:
+        group, scope = None, ALL_SCOPE
+    lock = db.query(MinarSpaceLock).filter(MinarSpaceLock.scope == scope).first()
+    changed = 0
+    if payload.locked:
+        if not lock:
+            db.add(MinarSpaceLock(scope=scope, group_id=group.id if group else None,
+                                  created_by_id=user.id, created_at=datetime.utcnow()))
+        # Har safar qayta qo'llanadi — guruhga keyin qo'shilganlar ham o'chadi
+        query = db.query(MinarAccount)
+        if group:
+            query = query.filter(MinarAccount.student_id.in_(_member_ids(db, group.id)))
+        changed = _suspend(db, query)
+    else:
+        if lock:
+            db.delete(lock)
+            db.flush()
+        changed = _restore_uncovered(db)
+    from .. import main
+    main.write_audit(db, entity_type="minar_space_lock", entity_id=group.id if group else 0,
+                     action="lock" if payload.locked else "unlock", changed_by_id=user.id,
+                     new_value={"scope": scope, "changed": changed})
+    db.commit()
+    return {**_lock_state(db), "changed": changed}
 
 
 def _account_by_student(db: Session, student_id: int) -> MinarAccount:
@@ -287,6 +418,7 @@ def patch_account(student_id: int, payload: AccountPatch, db: Session = Depends(
         acc.age_band=changes["age_band"]=payload.age_band
     if payload.is_active is not None:
         acc.is_active = changes["is_active"] = payload.is_active
+        acc.bulk_suspended = False   # qo'lda qaror — ommaviy yoqish/o'chirish unga tegmaydi
         if not payload.is_active:
             student_auth.revoke_sessions(db, acc.id)
     _audit(db, user, "update", acc.id, changes)

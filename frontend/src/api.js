@@ -755,6 +755,14 @@ export async function patchMinarAccount(studentId, p) {
   return request(`/space/admin/accounts/${studentId}`, { method: 'PATCH', body: JSON.stringify(p) })
 }
 
+// Space kirishini ommaviy o'chirish/yoqish: group_id yo'q — barcha akkauntlar
+export async function fetchSpaceLock() {
+  return request('/space/admin/space-lock')
+}
+export async function setSpaceLock(p) {
+  return request('/space/admin/space-lock', { method: 'POST', body: JSON.stringify(p) })
+}
+
 // ── Ota-ona akkauntlari (mobil ilova uchun) ──────────────────────────────────
 
 export async function fetchParents(search) {

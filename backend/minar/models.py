@@ -29,12 +29,25 @@ class MinarAccount(Base):
     # Test akkaunt: arxivlangan "talaba"ga bog'langan (CRM hisoblari va reytingga kirmaydi),
     # lekin login qila oladi.
     is_test = Column(Boolean, nullable=False, default=False)
+    # Ommaviy o'chirish ("Space'ni o'chirish" tugmasi) tufayli is_active=False bo'lgan akkaunt.
+    # Qayta yoqilganda faqat shu belgili akkauntlar tiklanadi (qo'lda bloklanganlar emas).
+    bulk_suspended = Column(Boolean, nullable=False, default=False, server_default="false")
     failed_attempts = Column(Integer, nullable=False, default=0)
     locked_until = Column(DateTime, nullable=True)
     created_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     last_login_at = Column(DateTime, nullable=True)
     password_changed_at = Column(DateTime, nullable=True)
+
+
+class MinarSpaceLock(Base):
+    """Space kirishini ommaviy o'chirish: scope = "all" (barcha akkauntlar) yoki "group:<id>"."""
+    __tablename__ = "minar_space_locks"
+
+    scope = Column(String(40), primary_key=True)
+    group_id = Column(Integer, ForeignKey("groups.id", ondelete="CASCADE"), nullable=True, index=True)
+    created_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
 class MinarSession(Base):

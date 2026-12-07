@@ -9,11 +9,12 @@ import { toast } from 'react-hot-toast'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import {
   faRocket, faPlus, faKey, faToggleOn, faToggleOff,
-  faCopy, faLayerGroup, faLock, faQrcode,
+  faCopy, faLayerGroup, faLock, faQrcode, faPowerOff, faUnlock,
 } from '@fortawesome/free-solid-svg-icons'
 import {
   fetchMinarAccounts, createMinarAccount, createMinarAccountsBulk,
   resetMinarPassword, patchMinarAccount, fetchStudents, fetchMinarAccountGroups,
+  fetchSpaceLock, setSpaceLock,
 } from '../api'
 import useConfirm from './ui/useConfirm'
 import DataTable, { RowActions } from './ui/DataTable'
@@ -57,6 +58,43 @@ export default function MinarAccounts({ currentUser }) {
   // Yaratilgan/tiklangan login-parol — BIR MARTA ko'rsatiladi
   const [creds, setCreds] = useState(null)            // { full_name, login_id, password }
   const [bulkCreds, setBulkCreds] = useState(null)     // [{ full_name, login_id, password }]
+
+  // Space kirishini ommaviy o'chirish (admin/support teacher)
+  const [lock, setLock] = useState(null)
+  const [lockBusy, setLockBusy] = useState(false)
+  const [lockModal, setLockModal] = useState(false)
+  const [lockGroupId, setLockGroupId] = useState('')
+
+  useEffect(() => { if (canManage) fetchSpaceLock().then(setLock).catch(() => {}) }, [canManage])
+
+  async function applyLock(groupId, locked, label) {
+    const ok = await ask({
+      title: locked ? uiText("Space'ni o'chirish") : uiText("Space'ni yoqish"),
+      message: locked
+        ? `${label}: Space login-parollari va QR kirish ishlamay qoladi, ochiq sessiyalar darhol yopiladi.`
+        : `${label}: shu tugma bilan o'chirilgan hisoblar qayta faollashadi.`,
+      detail: locked
+        ? uiText("Qayta yoqmaguningizcha hech kim kira olmaydi. Qo'lda bloklangan hisoblar yoqilganda ham bloklangan qoladi.")
+        : uiText("Qo'lda bloklangan hisoblar va boshqa qulf (masalan, umumiy) ostidagi hisoblar o'chiq qoladi."),
+      confirmLabel: locked ? uiText("Ha, o'chirish") : uiText("Ha, yoqish"),
+      danger: locked,
+    })
+    if (!ok) return
+    setLockBusy(true)
+    try {
+      const res = await setSpaceLock({ group_id: groupId ?? null, locked })
+      setLock(res)
+      toast.success(locked ? `${res.changed} ta hisob o'chirildi` : `${res.changed} ta hisob qayta yoqildi`)
+      load(search.trim() || undefined)
+    } catch (e) { toast.error(e.message) }
+    finally { setLockBusy(false) }
+  }
+
+  function openLockModal() {
+    setLockGroupId('')
+    loadGroups()
+    setLockModal(true)
+  }
 
   useEffect(() => { const timer=setTimeout(()=>load(search.trim()||undefined),250);return()=>{clearTimeout(timer);accountsRequest.current++} }, [search])
 
@@ -205,7 +243,7 @@ export default function MinarAccounts({ currentUser }) {
           ? <span className="status-badge inactive"
               title={uiText("Talaba CRM'da arxivda yoki nofaol — o'quvchi kirganda «Akkaunt faol emas» chiqadi. Talabani arxivdan chiqaring.")}>{uiText("Talaba arxivda")}</span>
           : <span className={`status-badge ${r.is_active ? 'active' : 'inactive'}`}>
-              {r.locked ? <><FontAwesomeIcon icon={faLock} /> {uiText("Qulflangan")}</> : (r.is_active ? (r.is_test ? uiText("Faol (test)") : uiText("Faol")) : uiText("Bloklangan"))}
+              {r.locked ? <><FontAwesomeIcon icon={faLock} /> {uiText("Qulflangan")}</> : (r.is_active ? (r.is_test ? uiText("Faol (test)") : uiText("Faol")) : (r.bulk_suspended ? uiText("Space o'chirilgan") : uiText("Bloklangan")))}
             </span>
       ),
     },
@@ -248,6 +286,36 @@ export default function MinarAccounts({ currentUser }) {
           </>}
         </div>}
       />
+
+      {canManage && lock && (
+        <div className={`space-lock-panel${lock.all ? ' is-locked' : ''}`} role="region" aria-label={uiText("Space kirishini boshqarish")}
+          style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between',
+            padding: '12px 16px', margin: '0 0 14px', borderRadius: 10,
+            border: `1px solid ${lock.all ? 'var(--danger, #dc2626)' : 'var(--border)'}`,
+            background: lock.all ? 'color-mix(in srgb, var(--danger, #dc2626) 10%, transparent)' : 'var(--surface, transparent)' }}>
+          <div style={{ minWidth: 220 }}>
+            <strong>
+              <FontAwesomeIcon icon={lock.all ? faLock : faPowerOff} />{' '}
+              {lock.all ? uiText("Space o'chirilgan — hech qaysi login ishlamaydi") : uiText("Space yoqilgan")}
+            </strong>
+            <div className="text-muted" style={{ fontSize: 13 }}>
+              {lock.all && lock.all_by ? `${lock.all_by} · ` : ''}
+              {`${lock.active} ta faol hisob · ${lock.suspended} ta ommaviy o'chirilgan`}
+              {lock.groups.length > 0 && <> · {uiText("O'chirilgan guruhlar:")} {lock.groups.map(g => g.name).join(', ')}</>}
+            </div>
+          </div>
+          <div className="header-actions">
+            <button className="button secondary" disabled={lockBusy} onClick={openLockModal}>
+              <FontAwesomeIcon icon={faLayerGroup} />{uiText("Guruh bo'yicha")}{lock.groups.length ? ` (${lock.groups.length})` : ''}
+            </button>
+            {lock.all
+              ? <button className="button" disabled={lockBusy} onClick={() => applyLock(null, false, uiText("Barcha Space hisoblari"))}>
+                  <FontAwesomeIcon icon={faUnlock} />{uiText("Space'ni qayta yoqish")}</button>
+              : <button className="button danger" disabled={lockBusy} onClick={() => applyLock(null, true, uiText("Barcha Space hisoblari"))}>
+                  <FontAwesomeIcon icon={faPowerOff} />{uiText("Barcha Space'ni o'chirish")}</button>}
+          </div>
+        </div>
+      )}
 
       <SummaryRow items={[
         { label: uiText("Jami hisoblar"), value: items.length },
@@ -372,6 +440,49 @@ export default function MinarAccounts({ currentUser }) {
               <button className="button" onClick={handleBulkCreate} disabled={bulkSaving || groupsLoading || !!groupsError || !groups.some(g => String(g.id) === bulkGroupId)}>
                 {bulkSaving ? uiText("Yaratilmoqda...") : 'Yaratish'}
               </button>
+            </div>
+          </div>
+        </Overlay>
+      )}
+
+      {/* Guruh bo'yicha Space'ni o'chirish/yoqish */}
+      {lockModal && lock && (
+        <Overlay className="modal-overlay" onClick={() => { if (!lockBusy) setLockModal(false) }}>
+          <div className="modal" onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3><FontAwesomeIcon icon={faPowerOff} /> {uiText("Guruh bo'yicha Space'ni o'chirish")}</h3>
+              <button className="modal-close" disabled={lockBusy} onClick={() => setLockModal(false)}>✕</button>
+            </div>
+            <div className="modal-body">
+              <p className="text-muted" style={{ fontSize: 13, marginTop: 0 }}>{uiText("Tanlangan guruh o'quvchilarining Space login-parollari ishlamay qoladi. Guruhga keyin qo'shilganlarni o'chirish uchun «O'chirish»ni qayta bosing.")}</p>
+              <label htmlFor="space-lock-group">{uiText("Guruh")}</label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <select id="space-lock-group" className="field" value={lockGroupId} disabled={groupsLoading || lockBusy} onChange={e => setLockGroupId(e.target.value)}>
+                  <option value="">{groupsLoading ? uiText("Guruhlar yuklanmoqda...") : uiText("Guruhni tanlang...")}</option>
+                  {groups.map(g => <option key={g.id} value={g.id}>{g.name}{lock.groups.some(l => l.group_id === g.id) ? ' 🔒' : ''}</option>)}
+                </select>
+                <button className="button danger" disabled={lockBusy || !lockGroupId}
+                  onClick={() => applyLock(Number(lockGroupId), true, groups.find(g => String(g.id) === lockGroupId)?.name || uiText("Guruh"))}>
+                  <FontAwesomeIcon icon={faPowerOff} />{uiText("O'chirish")}</button>
+              </div>
+              {groupsError && <p role="alert">{groupsError}</p>}
+              <h4 style={{ margin: '16px 0 6px' }}>{uiText("O'chirilgan guruhlar")}</h4>
+              {lock.groups.length === 0
+                ? <p className="text-muted">{uiText("Hozircha yo'q")}</p>
+                : lock.groups.map(g => (
+                  <div key={g.group_id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
+                    <FontAwesomeIcon icon={faLock} />
+                    <span style={{ flex: 1 }}>{g.name}{g.by && <span className="text-muted" style={{ fontSize: 12 }}> · {g.by}</span>}</span>
+                    <button className="button secondary" disabled={lockBusy} onClick={() => applyLock(g.group_id, true, g.name)} title={uiText("Yangi a'zolarga ham qo'llash")}>
+                      {uiText("Qayta qo'llash")}</button>
+                    <button className="button" disabled={lockBusy} onClick={() => applyLock(g.group_id, false, g.name)}>
+                      <FontAwesomeIcon icon={faUnlock} />{uiText("Yoqish")}</button>
+                  </div>
+                ))}
+              {lock.all && <p className="text-muted" style={{ fontSize: 13 }}>{uiText("Diqqat: umumiy o'chirish yoqilgan — guruhni yoqish hech kimni ochmaydi.")}</p>}
+            </div>
+            <div className="modal-footer">
+              <button className="button secondary" disabled={lockBusy} onClick={() => setLockModal(false)}>{uiText("Yopish")}</button>
             </div>
           </div>
         </Overlay>
