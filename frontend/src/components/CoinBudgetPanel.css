@@ -42,7 +42,7 @@
 .coin-scope-toggle { display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin-bottom:12px;border:1px solid var(--border);border-radius:10px;background:var(--surface) }
 .coin-scope-toggle button { border:0;border-radius:7px;padding:8px 10px;font-size:13px;font-weight:600;background:transparent;color:var(--muted);cursor:pointer }
 .coin-scope-toggle button.is-active { background:var(--card, #fff);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.12) }
-.coin-bulk-students { margin:8px 0 4px;border:1px solid var(--border);border-radius:10px;overflow:hidden }
+.coin-bulk-students { flex:none;margin:8px 0 4px;border:1px solid var(--border);border-radius:10px;overflow:hidden }
 .coin-bulk-head { display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 12px;font-size:12px;color:var(--muted);background:var(--surface);border-bottom:1px solid var(--border) }
 .coin-bulk-head .link-btn { border:0;background:none;padding:0;color:var(--primary);font-size:12px;font-weight:600;cursor:pointer }
 .coin-bulk-list { max-height:320px;overflow:auto }
