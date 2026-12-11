@@ -14,7 +14,7 @@ import {
   fetchFeedbacks, createFeedback, updateFeedback, deleteFeedback,
   fetchCertificates, createCertificate, updateCertificate, deleteCertificate, uploadCertificatePdf,
   fetchEvents, createEvent, updateEvent, deleteEvent,
-  fetchCoinBudgets, fetchCoinSummary, giveCoins, deductCoins, fetchCoinTransactions, fetchCoinTotals, cancelCoinTransaction,
+  fetchCoinBudgets, fetchCoinSummary, giveCoins, giveCoinsGroup, deductCoins, fetchCoinTransactions, fetchCoinTotals, cancelCoinTransaction,
 } from '../api'
 import DataTable, { RowActions } from './ui/DataTable'
 import Badge from './ui/Badge'
@@ -27,7 +27,7 @@ const EMPTY_GRADE = { group_id: '', student_id: '', subject: '', score: '', max_
 const EMPTY_FEEDBACK = { group_id: '', student_id: '', comment: '' }
 const EMPTY_CERT = { group_id: '', student_id: '', title: '', file_url: '', issued_at: '' }
 const EMPTY_EVENT = { title: '', description: '', event_date: '', event_time: '10:00', location: '' }
-const EMPTY_COIN = { group_id: '', student_id: '', amount: '', reason: '', reward_type: 'homework' }
+const EMPTY_COIN = { group_id: '', student_id: '', amount: '', reason: '', reward_type: 'homework', scope: 'group', student_ids: [] }
 
 function fmtDate(d) {
   if (!d) return '—'
@@ -99,21 +99,56 @@ export default function Academic({ currentUser }) {
   function openCreate() {
     setEditing(null)
     setCoinMode('give')
-    setForm(tab === 'grades' ? EMPTY_GRADE : tab === 'feedback' ? EMPTY_FEEDBACK
-      : tab === 'certificates' ? EMPTY_CERT : tab === 'coins' ? EMPTY_COIN : EMPTY_EVENT)
+    if (tab === 'coins') {
+      // Ustozning bitta guruhi bo'lsa — darhol shu guruh va uning barcha o'quvchilari tanlanadi
+      setForm(coinBudgets.length === 1 ? coinGroupForm(coinBudgets[0].id) : EMPTY_COIN)
+    } else {
+      setForm(tab === 'grades' ? EMPTY_GRADE : tab === 'feedback' ? EMPTY_FEEDBACK
+        : tab === 'certificates' ? EMPTY_CERT : EMPTY_EVENT)
+    }
+    setModal(true)
+  }
+
+  // Guruh rejimi: tanlangan guruhning limiti qolgan barcha o'quvchilari belgilanadi
+  function coinGroupForm(groupId, base = EMPTY_COIN) {
+    const g = coinBudgets.find(x => x.id === Number(groupId))
+    return {
+      ...base, scope: 'group', group_id: groupId ? String(groupId) : '', student_id: '',
+      student_ids: (g?.students || []).filter(s => s.remaining > 0).map(s => s.id),
+    }
+  }
+
+  function openCoinForGroup(groupId) {
+    setEditing(null)
+    setCoinMode('give')
+    setForm(coinGroupForm(groupId))
     setModal(true)
   }
 
   function openCoinFor(groupId, studentId) {
     setEditing(null)
     setCoinMode('give')
-    setForm({ ...EMPTY_COIN, group_id: String(groupId), student_id: String(studentId) })
+    setForm({ ...EMPTY_COIN, scope: 'one', group_id: String(groupId), student_id: String(studentId) })
     setModal(true)
   }
 
   const selectedCoinGroup = coinBudgets.find(g => g.id === Number(form.group_id))
   const selectedCoinStudent = selectedCoinGroup?.students.find(s => s.id === Number(form.student_id))
   const maxCoinGrant = Math.max(0, Math.min(70, selectedCoinStudent?.remaining ?? 70, selectedCoinGroup?.available ?? 70, isTeacher ? (coinSummary?.remaining ?? 70) : 70))
+  const isGroupCoin = tab === 'coins' && coinMode === 'give' && form.scope === 'group'
+  const groupCoinStudents = selectedCoinGroup?.students || []
+  const groupCoinSelected = groupCoinStudents.filter(s => (form.student_ids || []).includes(s.id))
+  const groupCoinAmount = Number(form.amount) || 0
+  const groupCoinShort = groupCoinSelected.filter(s => s.remaining < groupCoinAmount)
+  const groupCoinTotal = groupCoinAmount * (groupCoinSelected.length - groupCoinShort.length)
+  const groupCoinPool = Math.min(selectedCoinGroup?.available ?? Infinity, isTeacher ? (coinSummary?.remaining ?? Infinity) : Infinity)
+
+  function toggleCoinStudent(id) {
+    setForm(p => {
+      const ids = p.student_ids || []
+      return { ...p, student_ids: ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id] }
+    })
+  }
 
   function openDeduct() {
     setEditing(null)
@@ -178,6 +213,24 @@ export default function Academic({ currentUser }) {
         const p = { title: form.title.trim(), file_url: form.file_url.trim(), issued_at: form.issued_at || null }
         if (editing) await updateCertificate(editing, p)
         else await createCertificate({ ...p, student_id: parseInt(form.student_id) })
+      } else if (tab === 'coins' && isGroupCoin) {
+        if (!form.group_id) throw new Error('Guruhni tanlang')
+        if (groupCoinSelected.length === 0) throw new Error('Kamida bitta o‘quvchini belgilang')
+        const amount = Number(form.amount)
+        if (!Number.isInteger(amount) || amount < 1 || amount > 70) throw new Error('Coin miqdori 1 dan 70 gacha bo‘lsin')
+        if (form.reason.trim().length < 3) throw new Error('Bajarilgan vazifa yoki test natijasini yozing')
+        const res = await giveCoinsGroup({
+          group_id: parseInt(form.group_id),
+          student_ids: groupCoinSelected.map(s => s.id),
+          amount, reason: `${form.reward_type === 'test' ? 'Test' : 'Uy vazifasi'}: ${form.reason.trim()}`,
+        })
+        toast.success(`${res.given} ta o‘quvchiga ${amount} coindan berildi 🪙 (jami ${res.total_amount})`)
+        if (res.skipped.length) {
+          toast(`Limit yetmagani uchun berilmadi: ${res.skipped.map(s => s.student_name).join(', ')}`, { icon: '⚠️', duration: 8000 })
+        }
+        setModal(false)
+        load()
+        return
       } else if (tab === 'coins') {
         if (!form.student_id) throw new Error('Talabani tanlang')
         const amount = Number(form.amount)
@@ -445,7 +498,7 @@ export default function Academic({ currentUser }) {
         ))}
       </div></aside><div className="academic-content"><div className="academic-content-title"><h2>{TABS.find(t => t.key === tab)?.label}</h2><span>{items.length} yozuv</span></div>
 
-      {tab === 'coins' && <CoinBudgetPanel groups={coinBudgets} loading={loading} isTeacher={isTeacher} onGive={openCoinFor} onRefresh={load} />}
+      {tab === 'coins' && <CoinBudgetPanel groups={coinBudgets} loading={loading} isTeacher={isTeacher} onGive={openCoinFor} onGiveGroup={openCoinForGroup} onRefresh={load} />}
       <DataTable
         columns={COLUMNS_BY_TAB[tab]}
         rows={items}
@@ -507,15 +560,50 @@ export default function Academic({ currentUser }) {
               <button className="modal-close" onClick={() => setModal(false)}>✕</button>
             </div>
             <div className="modal-body">
+              {tab === 'coins' && coinMode === 'give' && (
+                <div className="coin-scope-toggle" role="group" aria-label="Kimga coin beriladi">
+                  <button type="button" className={form.scope === 'group' ? 'is-active' : ''} aria-pressed={form.scope === 'group'}
+                    onClick={() => setForm(p => coinGroupForm(p.group_id, p))}>Butun guruh</button>
+                  <button type="button" className={form.scope !== 'group' ? 'is-active' : ''} aria-pressed={form.scope !== 'group'}
+                    onClick={() => setForm(p => ({ ...p, scope: 'one', student_ids: [] }))}>Bitta o‘quvchi</button>
+                </div>
+              )}
               {tab !== 'events' && !editing && (
                 <>
                   <label htmlFor="academic-group">Guruh {isTeacher || tab === 'coins' ? '*' : ''}</label>
                   <select id="academic-group" className="field" value={form.group_id}
-                    onChange={e => setForm(p => ({ ...p, group_id: e.target.value, student_id: '' }))}>
+                    onChange={e => setForm(p => isGroupCoin ? coinGroupForm(e.target.value, p) : ({ ...p, group_id: e.target.value, student_id: '' }))}>
                     <option value="">{isTeacher || tab === 'coins' ? '— Guruhni tanlang —' : '— Guruhsiz —'}</option>
                     {options.map(o => <option key={o.group_id} value={o.group_id}>{o.group_name}</option>)}
                   </select>
 
+                  {isGroupCoin ? (
+                    form.group_id && (
+                      <div className="coin-bulk-students">
+                        <div className="coin-bulk-head">
+                          <span>O‘quvchilar · {groupCoinSelected.length} / {groupCoinStudents.length} tanlandi</span>
+                          <span>
+                            <button type="button" className="link-btn" onClick={() => setForm(p => ({ ...p, student_ids: groupCoinStudents.filter(s => s.remaining > 0).map(s => s.id) }))}>Barchasi</button>
+                            {' · '}
+                            <button type="button" className="link-btn" onClick={() => setForm(p => ({ ...p, student_ids: [] }))}>Hech kim</button>
+                          </span>
+                        </div>
+                        {groupCoinStudents.length === 0 && <p className="text-muted">Bu guruhda faol o‘quvchi yo‘q.</p>}
+                        <div className="coin-bulk-list">
+                          {groupCoinStudents.map(s => (
+                            <label key={s.id} className={`coin-bulk-row${s.remaining === 0 ? ' is-disabled' : ''}`}>
+                              <input type="checkbox" checked={(form.student_ids || []).includes(s.id)} disabled={s.remaining === 0}
+                                onChange={() => toggleCoinStudent(s.id)} />
+                              <span>{s.name}</span>
+                              <small className={groupCoinAmount && s.remaining < groupCoinAmount && (form.student_ids || []).includes(s.id) ? 'is-warn' : ''}>
+                                {s.remaining === 0 ? 'Limit tugagan' : `${s.remaining} qoldiq`}
+                              </small>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    )
+                  ) : <>
                   <label htmlFor="academic-student">Talaba *</label>
                   <select id="academic-student" className="field" value={form.student_id}
                     onChange={e => {
@@ -531,6 +619,7 @@ export default function Academic({ currentUser }) {
                     <option value="">— Tanlang —</option>
                     {formStudents.map(s => <option key={s.id} value={s.id}>{s.full_name}</option>)}
                   </select>
+                  </>}
                 </>
               )}
 
@@ -574,15 +663,23 @@ export default function Academic({ currentUser }) {
               {tab === 'coins' && (
                 <>
                   {coinMode === 'give' && <>
-                    <div className="coin-modal-allowance"><span>Hozir berish mumkin</span><strong>{selectedCoinStudent ? maxCoinGrant : '—'} coin</strong></div>
+                    {isGroupCoin
+                      ? <div className="coin-modal-allowance"><span>Har bir o‘quvchiga · {groupCoinSelected.length} ta</span><strong>{groupCoinAmount ? `Jami ${groupCoinTotal}` : '—'} coin</strong></div>
+                      : <div className="coin-modal-allowance"><span>Hozir berish mumkin</span><strong>{selectedCoinStudent ? maxCoinGrant : '—'} coin</strong></div>}
                     <label htmlFor="coin-reward-type">Nima uchun beriladi?</label>
                     <select id="coin-reward-type" className="field" value={form.reward_type} onChange={e => setForm(p => ({ ...p, reward_type: e.target.value }))}><option value="homework">Bajarilgan uy vazifasi</option><option value="test">Test natijasi</option></select>
                     <p className="text-muted">Davomat uchun 1 coin yo‘qlamada «bor» belgilanganda avtomatik beriladi.</p>
                   </>}
                   <label htmlFor="coin-amount">Coin miqdori *</label>
-                  <input id="coin-amount" className="field" type="number" min="1" step="1" max={coinMode === 'give' ? maxCoinGrant : undefined} value={form.amount}
-                    onChange={e => setForm(p => ({ ...p, amount: e.target.value }))} placeholder={coinMode === 'give' ? `Maks. ${maxCoinGrant}` : 'Miqdorni kiriting'} />
+                  <input id="coin-amount" className="field" type="number" min="1" step="1" max={coinMode === 'give' ? (isGroupCoin ? 70 : maxCoinGrant) : undefined} value={form.amount}
+                    onChange={e => setForm(p => ({ ...p, amount: e.target.value }))} placeholder={coinMode === 'give' ? (isGroupCoin ? 'Har biriga, masalan 5' : `Maks. ${maxCoinGrant}`) : 'Miqdorni kiriting'} />
                   {coinMode === 'deduct' && <p className="text-muted">Talabaning balansidan yechiladi. Balans manfiy bo‘lolmaydi.</p>}
+                  {isGroupCoin && groupCoinShort.length > 0 && (
+                    <p className="coin-bulk-warn">Limiti yetmaydi, berilmaydi: {groupCoinShort.map(s => s.name).join(', ')}</p>
+                  )}
+                  {isGroupCoin && groupCoinTotal > groupCoinPool && (
+                    <p className="coin-bulk-warn">Jami {groupCoinTotal} coin {isTeacher ? 'ustoz' : 'guruh'} limitidan ({groupCoinPool}) oshadi — oxirgi o‘quvchilarga yetmasligi mumkin.</p>
+                  )}
                   <label htmlFor="coin-reason">{coinMode === 'give' ? 'Bajarilgan ish / natija *' : 'Sabab'}</label>
                   <input id="coin-reason" className="field" value={form.reason} maxLength={280}
                     placeholder={coinMode === 'deduct' ? 'Tuzatish sababi' : 'Masalan: 5-dars vazifasi to‘liq bajarildi'}
@@ -660,7 +757,7 @@ export default function Academic({ currentUser }) {
             </div>
             <div className="modal-footer">
               <button className="button secondary" onClick={() => setModal(false)}>Bekor</button>
-              <button className="button" onClick={handleSave} disabled={saving || uploading || (tab === 'coins' && coinMode === 'give' && selectedCoinStudent && maxCoinGrant === 0)}>
+              <button className="button" onClick={handleSave} disabled={saving || uploading || (tab === 'coins' && coinMode === 'give' && (isGroupCoin ? groupCoinSelected.length === 0 : (selectedCoinStudent && maxCoinGrant === 0)))}>
                 {saving ? 'Saqlanmoqda...' : 'Saqlash'}
               </button>
             </div>

@@ -5,7 +5,7 @@ const number = value => Number(value || 0).toLocaleString('ru-RU')
 const months = ['Yanvar','Fevral','Mart','Aprel','May','Iyun','Iyul','Avgust','Sentabr','Oktabr','Noyabr','Dekabr']
 const teacherKey = group => String(group.teacher_id ?? 'unassigned')
 
-export default function CoinBudgetPanel({ groups, loading, isTeacher, onGive, onRefresh }) {
+export default function CoinBudgetPanel({ groups, loading, isTeacher, onGive, onGiveGroup, onRefresh }) {
   const [teacher, setTeacher] = useState('all')
   const [search, setSearch] = useState('')
   const teachers = useMemo(() => [...new Map(groups.map(g => [teacherKey(g), g])).values()], [groups])
@@ -52,6 +52,7 @@ export default function CoinBudgetPanel({ groups, loading, isTeacher, onGive, on
         <div className="coin-group-remaining"><span>Berilgan <b>{number(g.used)}</b></span><span>Hozir berish mumkin <b>{number(g.available)}</b></span></div>
       </summary>
       <div className="coin-group-students">
+        {g.students.length > 0 && onGiveGroup && <button type="button" className="button coin-group-bulk" disabled={g.available === 0 || g.students.every(s => s.remaining === 0)} onClick={() => onGiveGroup(g.id)} aria-label={`${g.name} guruhining barcha o‘quvchilariga coin berish`}>🪙 Butun guruhga coin berish</button>}
         {g.students.length === 0 && <p className="text-muted">Faol o‘quvchi qo‘shilganda limit avtomatik ajratiladi.</p>}
         {g.students.map(s => <div key={s.id} className="coin-student-row"><div><strong>{s.name}</strong><small>{s.used} / 70 berilgan · {s.remaining} qoldiq</small></div>
           <button type="button" className="button secondary" disabled={s.remaining === 0 || g.available === 0} onClick={() => onGive(g.id, s.id)} aria-label={`${s.name} uchun coin berish`}>{s.remaining === 0 ? 'Limit tugagan' : '+ Coin'}</button></div>)}

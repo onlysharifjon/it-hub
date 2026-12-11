@@ -1744,6 +1744,20 @@ class CoinGive(BaseModel):
     reason: Optional[str] = Field(None, max_length=300)
 
 
+class CoinGiveGroup(BaseModel):
+    """Guruhdagi bir nechta (yoki barcha) o'quvchiga bir martada coin berish."""
+    group_id: int
+    student_ids: Optional[List[int]] = Field(None, max_items=200)  # None — guruhning barcha faol o'quvchilari
+    amount: conint(strict=True, ge=1, le=70)
+    reason: Optional[str] = Field(None, max_length=300)
+
+
+class CoinGroupSkipped(BaseModel):
+    student_id: int
+    student_name: Optional[str] = None
+    reason: str
+
+
 class CoinTransactionRead(BaseModel):
     automatic: bool = False
     id: int
@@ -1976,3 +1990,10 @@ class BranchRead(BranchBase):
 
 class BranchMove(BaseModel):
     branch_id: int
+
+
+class CoinGroupGiveResult(BaseModel):
+    given: int
+    total_amount: int
+    transactions: List[CoinTransactionRead]
+    skipped: List[CoinGroupSkipped]

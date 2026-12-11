@@ -6172,6 +6172,56 @@ def give_coins(payload: schemas.CoinGive, db: Session = Depends(get_db), actor: 
     return _coin_tx_read(t)
 
 
+@app.post("/coins/give-group", response_model=schemas.CoinGroupGiveResult, status_code=201)
+def give_coins_group(payload: schemas.CoinGiveGroup, db: Session = Depends(get_db),
+                     actor: models.User = Depends(require_attendance_editor)):
+    """Butun guruhga (yoki tanlangan o'quvchilarga) bir martada coin berish.
+
+    Har bir o'quvchi alohida `_award_coins` orqali o'tadi — talaba, guruh va
+    ustoz limitlari bitta-bitta berishdagi kabi tekshiriladi. Limiti yetmagan
+    o'quvchi o'tkazib yuboriladi va `skipped` ro'yxatida qaytadi; hech kimga
+    berilmasa hech narsa saqlanmaydi.
+    """
+    from .reward_policy import lock_grant_scope, group_students
+    if (payload.reason or "").startswith("Davomat:"):
+        raise HTTPException(400, "Davomat coini faqat yo‘qlama orqali beriladi.")
+    lock_grant_scope(db, actor, payload.group_id)           # 403/400 — butun so'rov uchun
+    active_ids = [r[0] for r in group_students(db, payload.group_id).all()]
+    if payload.student_ids is None:
+        target_ids = active_ids
+    else:
+        active = set(active_ids)
+        target_ids = list(dict.fromkeys(payload.student_ids))
+        outsiders = [sid for sid in target_ids if sid not in active]
+        if outsiders:
+            raise HTTPException(400, "Tanlangan o‘quvchilarning ba’zilari bu guruhning faol a’zosi emas.")
+    if not target_ids:
+        raise HTTPException(400, "Guruhda faol o‘quvchi yo‘q.")
+
+    names = dict(db.query(models.Student.id, models.Student.full_name)
+                 .filter(models.Student.id.in_(target_ids)).all())
+    given, skipped = [], []
+    for sid in sorted(target_ids, key=lambda i: (names.get(i) or "", i)):
+        try:
+            given.append(_award_coins(db, actor, student_id=sid, group_id=payload.group_id,
+                                      amount=payload.amount, reason=payload.reason))
+        except HTTPException as e:
+            if e.status_code != 400:
+                raise
+            skipped.append(schemas.CoinGroupSkipped(student_id=sid, student_name=names.get(sid), reason=str(e.detail)))
+    if not given:
+        db.rollback()
+        first = skipped[0].reason if skipped else "Coin berilmadi"
+        raise HTTPException(400, f"Hech kimga coin berilmadi: {first}")
+    db.commit()
+    for t in given:
+        db.refresh(t)
+    return schemas.CoinGroupGiveResult(
+        given=len(given), total_amount=sum(t.amount for t in given),
+        transactions=[_coin_tx_read(t) for t in given], skipped=skipped,
+    )
+
+
 def _student_coin_total(db: Session, student_id: int) -> int:
     from .wallet import balance
     return balance(db, student_id)

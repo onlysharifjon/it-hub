@@ -38,6 +38,22 @@
 .coin-budget-note { margin:0;padding:14px 16px;background:var(--surface);border-radius:10px;color:var(--muted);font-size:11px;line-height:1.75;border-left:3px solid #c69642 }
 .coin-empty { padding:30px;text-align:center;color:var(--muted) }
 .coin-modal-allowance { display:flex;justify-content:space-between;gap:15px;padding:12px 14px;margin:12px 0;border:1px solid var(--border);border-radius:10px;font-size:13px;background:var(--surface) }
+.coin-group-bulk { width:100%;margin:12px 0 4px;min-height:36px;font-size:12px }
+.coin-scope-toggle { display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin-bottom:12px;border:1px solid var(--border);border-radius:10px;background:var(--surface) }
+.coin-scope-toggle button { border:0;border-radius:7px;padding:8px 10px;font-size:13px;font-weight:600;background:transparent;color:var(--muted);cursor:pointer }
+.coin-scope-toggle button.is-active { background:var(--card, #fff);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.12) }
+.coin-bulk-students { margin:8px 0 4px;border:1px solid var(--border);border-radius:10px;overflow:hidden }
+.coin-bulk-head { display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 12px;font-size:12px;color:var(--muted);background:var(--surface);border-bottom:1px solid var(--border) }
+.coin-bulk-head .link-btn { border:0;background:none;padding:0;color:var(--primary);font-size:12px;font-weight:600;cursor:pointer }
+.coin-bulk-list { max-height:240px;overflow:auto }
+.coin-bulk-row { display:flex;align-items:center;gap:10px;margin:0;padding:8px 12px;border-bottom:1px solid var(--border);font-size:13px;font-weight:400;cursor:pointer }
+.coin-bulk-row:last-child { border-bottom:0 }
+.coin-bulk-row input { width:16px;height:16px;margin:0;flex:none }
+.coin-bulk-row span { flex:1;min-width:0;overflow-wrap:anywhere;color:var(--text) }
+.coin-bulk-row small { font-size:11px;color:var(--muted);white-space:nowrap }
+.coin-bulk-row small.is-warn { color:var(--danger-text, #b42318) }
+.coin-bulk-row.is-disabled { opacity:.55;cursor:not-allowed }
+.coin-bulk-warn { margin:6px 0 0;padding:8px 10px;border-radius:8px;font-size:12px;line-height:1.5;color:var(--warning-text, #8a5a00);background:var(--warning-bg, #fff4dc) }
 .coin-local-preview { background:#f6e8c8;color:#4f3611;padding:8px 18px;font-size:12px;line-height:1.6;text-align:center }
 @media(max-width:1100px) { .coin-planner-stats { grid-template-columns:repeat(2,minmax(0,1fr)) }.coin-planner-hero img { width:100px;height:110px }.coin-group-grid { grid-template-columns:1fr } }
 @media(max-width:600px) { .coin-planner-hero { padding:22px;gap:0 }.coin-planner-hero img { position:absolute;right:-20px;top:-8px;width:90px;height:95px;opacity:.3 }.coin-planner-hero>div { position:relative;z-index:1 }.coin-eyebrow { font-size:8px }.coin-planner-stats { gap:8px }.coin-planner-stats>div { padding:13px }.coin-planner-stats strong { font-size:22px }.coin-planner-toolbar { align-items:stretch;flex-direction:column }.coin-planner-toolbar input { max-width:none;flex:1;min-width:0 }.coin-teachers button { flex:1 1 150px }.coin-group-card summary { padding:17px } }

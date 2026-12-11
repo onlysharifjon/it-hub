@@ -706,6 +706,7 @@ export async function deleteEvent(id)      { return request(`/events/${id}`, { m
 
 export async function fetchCoinSummary()      { return request('/coins/summary') }
 export async function giveCoins(p)            { return request('/coins/give', { method: 'POST', body: JSON.stringify(p) }) }
+export async function giveCoinsGroup(p)       { return request('/coins/give-group', { method: 'POST', body: JSON.stringify(p) }) }
 export async function deductCoins(p)          { return request('/coins/deduct', { method: 'POST', body: JSON.stringify(p) }) }
 export async function fetchCoinTransactions(studentId) {
   const q = studentId ? `?student_id=${studentId}` : ''
