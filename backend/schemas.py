@@ -1744,11 +1744,15 @@ class CoinGive(BaseModel):
     reason: Optional[str] = Field(None, max_length=300)
 
 
-class CoinGiveGroup(BaseModel):
-    """Guruhdagi bir nechta (yoki barcha) o'quvchiga bir martada coin berish."""
-    group_id: int
-    student_ids: Optional[List[int]] = Field(None, max_items=200)  # None — guruhning barcha faol o'quvchilari
+class CoinGroupItem(BaseModel):
+    student_id: int
     amount: conint(strict=True, ge=1, le=70)
+
+
+class CoinGiveGroup(BaseModel):
+    """Guruh o'quvchilariga bir martada coin berish — har biriga o'z miqdori."""
+    group_id: int
+    items: List[CoinGroupItem] = Field(..., min_items=1, max_items=200)
     reason: Optional[str] = Field(None, max_length=300)
 
 

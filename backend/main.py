@@ -6175,7 +6175,7 @@ def give_coins(payload: schemas.CoinGive, db: Session = Depends(get_db), actor: 
 @app.post("/coins/give-group", response_model=schemas.CoinGroupGiveResult, status_code=201)
 def give_coins_group(payload: schemas.CoinGiveGroup, db: Session = Depends(get_db),
                      actor: models.User = Depends(require_attendance_editor)):
-    """Butun guruhga (yoki tanlangan o'quvchilarga) bir martada coin berish.
+    """Guruh o'quvchilariga bir martada coin berish — har bir o'quvchiga o'z miqdori.
 
     Har bir o'quvchi alohida `_award_coins` orqali o'tadi — talaba, guruh va
     ustoz limitlari bitta-bitta berishdagi kabi tekshiriladi. Limiti yetmagan
@@ -6186,17 +6186,15 @@ def give_coins_group(payload: schemas.CoinGiveGroup, db: Session = Depends(get_d
     if (payload.reason or "").startswith("Davomat:"):
         raise HTTPException(400, "Davomat coini faqat yo‘qlama orqali beriladi.")
     lock_grant_scope(db, actor, payload.group_id)           # 403/400 — butun so'rov uchun
-    active_ids = [r[0] for r in group_students(db, payload.group_id).all()]
-    if payload.student_ids is None:
-        target_ids = active_ids
-    else:
-        active = set(active_ids)
-        target_ids = list(dict.fromkeys(payload.student_ids))
-        outsiders = [sid for sid in target_ids if sid not in active]
-        if outsiders:
-            raise HTTPException(400, "Tanlangan o‘quvchilarning ba’zilari bu guruhning faol a’zosi emas.")
-    if not target_ids:
-        raise HTTPException(400, "Guruhda faol o‘quvchi yo‘q.")
+    amounts = {}
+    for it in payload.items:
+        if it.student_id in amounts:
+            raise HTTPException(400, "Bir o‘quvchi ro‘yxatda ikki marta keltirilgan.")
+        amounts[it.student_id] = it.amount
+    active = {r[0] for r in group_students(db, payload.group_id).all()}
+    if any(sid not in active for sid in amounts):
+        raise HTTPException(400, "Tanlangan o‘quvchilarning ba’zilari bu guruhning faol a’zosi emas.")
+    target_ids = list(amounts)
 
     names = dict(db.query(models.Student.id, models.Student.full_name)
                  .filter(models.Student.id.in_(target_ids)).all())
@@ -6204,7 +6202,7 @@ def give_coins_group(payload: schemas.CoinGiveGroup, db: Session = Depends(get_d
     for sid in sorted(target_ids, key=lambda i: (names.get(i) or "", i)):
         try:
             given.append(_award_coins(db, actor, student_id=sid, group_id=payload.group_id,
-                                      amount=payload.amount, reason=payload.reason))
+                                      amount=amounts[sid], reason=payload.reason))
         except HTTPException as e:
             if e.status_code != 400:
                 raise

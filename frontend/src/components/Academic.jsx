@@ -27,7 +27,7 @@ const EMPTY_GRADE = { group_id: '', student_id: '', subject: '', score: '', max_
 const EMPTY_FEEDBACK = { group_id: '', student_id: '', comment: '' }
 const EMPTY_CERT = { group_id: '', student_id: '', title: '', file_url: '', issued_at: '' }
 const EMPTY_EVENT = { title: '', description: '', event_date: '', event_time: '10:00', location: '' }
-const EMPTY_COIN = { group_id: '', student_id: '', amount: '', reason: '', reward_type: 'homework', scope: 'group', student_ids: [] }
+const EMPTY_COIN = { group_id: '', student_id: '', amount: '', reason: '', reward_type: 'homework', scope: 'group', amounts: {}, fill: '' }
 
 function fmtDate(d) {
   if (!d) return '—'
@@ -109,12 +109,12 @@ export default function Academic({ currentUser }) {
     setModal(true)
   }
 
-  // Guruh rejimi: tanlangan guruhning limiti qolgan barcha o'quvchilari belgilanadi
+  // Guruh rejimi: guruhning barcha o'quvchilari ro'yxatda, har biriga o'z miqdori kiritiladi
   function coinGroupForm(groupId, base = EMPTY_COIN) {
-    const g = coinBudgets.find(x => x.id === Number(groupId))
+    const changed = String(groupId || '') !== String(base.group_id || '')
     return {
       ...base, scope: 'group', group_id: groupId ? String(groupId) : '', student_id: '',
-      student_ids: (g?.students || []).filter(s => s.remaining > 0).map(s => s.id),
+      amounts: changed ? {} : (base.amounts || {}),
     }
   }
 
@@ -137,17 +137,25 @@ export default function Academic({ currentUser }) {
   const maxCoinGrant = Math.max(0, Math.min(70, selectedCoinStudent?.remaining ?? 70, selectedCoinGroup?.available ?? 70, isTeacher ? (coinSummary?.remaining ?? 70) : 70))
   const isGroupCoin = tab === 'coins' && coinMode === 'give' && form.scope === 'group'
   const groupCoinStudents = selectedCoinGroup?.students || []
-  const groupCoinSelected = groupCoinStudents.filter(s => (form.student_ids || []).includes(s.id))
-  const groupCoinAmount = Number(form.amount) || 0
-  const groupCoinShort = groupCoinSelected.filter(s => s.remaining < groupCoinAmount)
-  const groupCoinTotal = groupCoinAmount * (groupCoinSelected.length - groupCoinShort.length)
+  const coinAmountOf = id => Number((form.amounts || {})[id] || 0)
+  const groupCoinSelected = groupCoinStudents.filter(s => coinAmountOf(s.id) > 0)
+  const groupCoinInvalid = groupCoinSelected.filter(s => !Number.isInteger(coinAmountOf(s.id)) || coinAmountOf(s.id) > Math.min(70, s.remaining))
+  const groupCoinTotal = groupCoinSelected.reduce((sum, s) => sum + coinAmountOf(s.id), 0)
   const groupCoinPool = Math.min(selectedCoinGroup?.available ?? Infinity, isTeacher ? (coinSummary?.remaining ?? Infinity) : Infinity)
 
-  function toggleCoinStudent(id) {
-    setForm(p => {
-      const ids = p.student_ids || []
-      return { ...p, student_ids: ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id] }
-    })
+  function setCoinAmount(id, value) {
+    setForm(p => ({ ...p, amounts: { ...(p.amounts || {}), [id]: value } }))
+  }
+
+  // «Hammasiga» — limiti qolgan har bir o'quvchiga bir xil son (keyin alohida o'zgartirsa bo'ladi)
+  function fillCoinAmounts() {
+    const n = Number(form.fill)
+    if (!Number.isInteger(n) || n < 0) return
+    setForm(p => ({
+      ...p,
+      amounts: Object.fromEntries(groupCoinStudents.filter(s => s.remaining > 0)
+        .map(s => [s.id, n ? String(Math.min(n, s.remaining, 70)) : ''])),
+    }))
   }
 
   function openDeduct() {
@@ -215,16 +223,15 @@ export default function Academic({ currentUser }) {
         else await createCertificate({ ...p, student_id: parseInt(form.student_id) })
       } else if (tab === 'coins' && isGroupCoin) {
         if (!form.group_id) throw new Error('Guruhni tanlang')
-        if (groupCoinSelected.length === 0) throw new Error('Kamida bitta o‘quvchini belgilang')
-        const amount = Number(form.amount)
-        if (!Number.isInteger(amount) || amount < 1 || amount > 70) throw new Error('Coin miqdori 1 dan 70 gacha bo‘lsin')
+        if (groupCoinSelected.length === 0) throw new Error('Kamida bitta o‘quvchiga coin miqdorini yozing')
+        if (groupCoinInvalid.length) throw new Error(`Limitdan oshgan yoki noto‘g‘ri son: ${groupCoinInvalid.map(s => s.name).join(', ')}`)
         if (form.reason.trim().length < 3) throw new Error('Bajarilgan vazifa yoki test natijasini yozing')
         const res = await giveCoinsGroup({
           group_id: parseInt(form.group_id),
-          student_ids: groupCoinSelected.map(s => s.id),
-          amount, reason: `${form.reward_type === 'test' ? 'Test' : 'Uy vazifasi'}: ${form.reason.trim()}`,
+          items: groupCoinSelected.map(s => ({ student_id: s.id, amount: coinAmountOf(s.id) })),
+          reason: `${form.reward_type === 'test' ? 'Test' : 'Uy vazifasi'}: ${form.reason.trim()}`,
         })
-        toast.success(`${res.given} ta o‘quvchiga ${amount} coindan berildi 🪙 (jami ${res.total_amount})`)
+        toast.success(`${res.given} ta o‘quvchiga jami ${res.total_amount} coin berildi 🪙`)
         if (res.skipped.length) {
           toast(`Limit yetmagani uchun berilmadi: ${res.skipped.map(s => s.student_name).join(', ')}`, { icon: '⚠️', duration: 8000 })
         }
@@ -565,7 +572,7 @@ export default function Academic({ currentUser }) {
                   <button type="button" className={form.scope === 'group' ? 'is-active' : ''} aria-pressed={form.scope === 'group'}
                     onClick={() => setForm(p => coinGroupForm(p.group_id, p))}>Butun guruh</button>
                   <button type="button" className={form.scope !== 'group' ? 'is-active' : ''} aria-pressed={form.scope !== 'group'}
-                    onClick={() => setForm(p => ({ ...p, scope: 'one', student_ids: [] }))}>Bitta o‘quvchi</button>
+                    onClick={() => setForm(p => ({ ...p, scope: 'one', amounts: {} }))}>Bitta o‘quvchi</button>
                 </div>
               )}
               {tab !== 'events' && !editing && (
@@ -581,25 +588,32 @@ export default function Academic({ currentUser }) {
                     form.group_id && (
                       <div className="coin-bulk-students">
                         <div className="coin-bulk-head">
-                          <span>O‘quvchilar · {groupCoinSelected.length} / {groupCoinStudents.length} tanlandi</span>
-                          <span>
-                            <button type="button" className="link-btn" onClick={() => setForm(p => ({ ...p, student_ids: groupCoinStudents.filter(s => s.remaining > 0).map(s => s.id) }))}>Barchasi</button>
+                          <span>Har bir o‘quvchiga coin · {groupCoinSelected.length} / {groupCoinStudents.length} ta</span>
+                          <span className="coin-bulk-fill">
+                            Hammasiga
+                            <input type="number" min="0" max="70" step="1" className="field" aria-label="Hammasiga bir xil coin" value={form.fill || ''}
+                              onChange={e => setForm(p => ({ ...p, fill: e.target.value }))}
+                              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); fillCoinAmounts() } }} />
+                            <button type="button" className="link-btn" onClick={fillCoinAmounts}>Qo‘yish</button>
                             {' · '}
-                            <button type="button" className="link-btn" onClick={() => setForm(p => ({ ...p, student_ids: [] }))}>Hech kim</button>
+                            <button type="button" className="link-btn" onClick={() => setForm(p => ({ ...p, amounts: {} }))}>Tozalash</button>
                           </span>
                         </div>
                         {groupCoinStudents.length === 0 && <p className="text-muted">Bu guruhda faol o‘quvchi yo‘q.</p>}
                         <div className="coin-bulk-list">
-                          {groupCoinStudents.map(s => (
-                            <label key={s.id} className={`coin-bulk-row${s.remaining === 0 ? ' is-disabled' : ''}`}>
-                              <input type="checkbox" checked={(form.student_ids || []).includes(s.id)} disabled={s.remaining === 0}
-                                onChange={() => toggleCoinStudent(s.id)} />
-                              <span>{s.name}</span>
-                              <small className={groupCoinAmount && s.remaining < groupCoinAmount && (form.student_ids || []).includes(s.id) ? 'is-warn' : ''}>
-                                {s.remaining === 0 ? 'Limit tugagan' : `${s.remaining} qoldiq`}
-                              </small>
-                            </label>
-                          ))}
+                          {groupCoinStudents.map(s => {
+                            const bad = groupCoinInvalid.some(x => x.id === s.id)
+                            return (
+                              <div key={s.id} className={`coin-bulk-row${s.remaining === 0 ? ' is-disabled' : ''}`}>
+                                <span>{s.name}</span>
+                                <small className={bad ? 'is-warn' : ''}>{s.remaining === 0 ? 'Limit tugagan' : `${s.remaining} qoldiq`}</small>
+                                <input type="number" min="0" max={Math.min(70, s.remaining)} step="1" placeholder="0"
+                                  className={`field coin-bulk-amount${bad ? ' is-invalid' : ''}`} disabled={s.remaining === 0}
+                                  aria-label={`${s.name} uchun coin`} value={(form.amounts || {})[s.id] || ''}
+                                  onChange={e => setCoinAmount(s.id, e.target.value)} />
+                              </div>
+                            )
+                          })}
                         </div>
                       </div>
                     )
@@ -664,18 +678,20 @@ export default function Academic({ currentUser }) {
                 <>
                   {coinMode === 'give' && <>
                     {isGroupCoin
-                      ? <div className="coin-modal-allowance"><span>Har bir o‘quvchiga · {groupCoinSelected.length} ta</span><strong>{groupCoinAmount ? `Jami ${groupCoinTotal}` : '—'} coin</strong></div>
+                      ? <div className="coin-modal-allowance"><span>{groupCoinSelected.length} ta o‘quvchiga</span><strong>Jami {groupCoinTotal} coin</strong></div>
                       : <div className="coin-modal-allowance"><span>Hozir berish mumkin</span><strong>{selectedCoinStudent ? maxCoinGrant : '—'} coin</strong></div>}
                     <label htmlFor="coin-reward-type">Nima uchun beriladi?</label>
                     <select id="coin-reward-type" className="field" value={form.reward_type} onChange={e => setForm(p => ({ ...p, reward_type: e.target.value }))}><option value="homework">Bajarilgan uy vazifasi</option><option value="test">Test natijasi</option></select>
                     <p className="text-muted">Davomat uchun 1 coin yo‘qlamada «bor» belgilanganda avtomatik beriladi.</p>
                   </>}
+                  {!isGroupCoin && <>
                   <label htmlFor="coin-amount">Coin miqdori *</label>
-                  <input id="coin-amount" className="field" type="number" min="1" step="1" max={coinMode === 'give' ? (isGroupCoin ? 70 : maxCoinGrant) : undefined} value={form.amount}
-                    onChange={e => setForm(p => ({ ...p, amount: e.target.value }))} placeholder={coinMode === 'give' ? (isGroupCoin ? 'Har biriga, masalan 5' : `Maks. ${maxCoinGrant}`) : 'Miqdorni kiriting'} />
+                  <input id="coin-amount" className="field" type="number" min="1" step="1" max={coinMode === 'give' ? maxCoinGrant : undefined} value={form.amount}
+                    onChange={e => setForm(p => ({ ...p, amount: e.target.value }))} placeholder={coinMode === 'give' ? `Maks. ${maxCoinGrant}` : 'Miqdorni kiriting'} />
+                  </>}
                   {coinMode === 'deduct' && <p className="text-muted">Talabaning balansidan yechiladi. Balans manfiy bo‘lolmaydi.</p>}
-                  {isGroupCoin && groupCoinShort.length > 0 && (
-                    <p className="coin-bulk-warn">Limiti yetmaydi, berilmaydi: {groupCoinShort.map(s => s.name).join(', ')}</p>
+                  {isGroupCoin && groupCoinInvalid.length > 0 && (
+                    <p className="coin-bulk-warn">Qoldiqdan ko‘p yoki noto‘g‘ri son: {groupCoinInvalid.map(s => s.name).join(', ')}</p>
                   )}
                   {isGroupCoin && groupCoinTotal > groupCoinPool && (
                     <p className="coin-bulk-warn">Jami {groupCoinTotal} coin {isTeacher ? 'ustoz' : 'guruh'} limitidan ({groupCoinPool}) oshadi — oxirgi o‘quvchilarga yetmasligi mumkin.</p>
@@ -757,7 +773,7 @@ export default function Academic({ currentUser }) {
             </div>
             <div className="modal-footer">
               <button className="button secondary" onClick={() => setModal(false)}>Bekor</button>
-              <button className="button" onClick={handleSave} disabled={saving || uploading || (tab === 'coins' && coinMode === 'give' && (isGroupCoin ? groupCoinSelected.length === 0 : (selectedCoinStudent && maxCoinGrant === 0)))}>
+              <button className="button" onClick={handleSave} disabled={saving || uploading || (tab === 'coins' && coinMode === 'give' && (isGroupCoin ? (groupCoinSelected.length === 0 || groupCoinInvalid.length > 0) : (selectedCoinStudent && maxCoinGrant === 0)))}>
                 {saving ? 'Saqlanmoqda...' : 'Saqlash'}
               </button>
             </div>
