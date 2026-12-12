@@ -1,0 +1,4 @@
+minar/crm-web:e7de509
+minar/ithub-api:e7de509
+minar/ithub-bot:e7de509
+minar/space-web:1726c6d

@@ -1,0 +1,32 @@
+Space brand and rocket update
+
+Baseline: deployed frontend 6a2d7ca. Release: 1726c6d.
+Official Minar Academy SVG logos replace the SPACE / IT ACADEMY wordmark.
+Full lockup in expanded and mobile navigation, brand symbol in the compact rail.
+Blue artwork in day theme and white artwork in night theme.
+The dashboard hero uses a separate rocket sprite, engine glow, stars and orbital rings.
+Motion pauses offscreen and in hidden tabs. Reduced motion and the calm setting are respected.
+The rocket asset is 60,022 bytes in WebP format, with genuine alpha transparency.
+
+MATEST: balance changed from 0 to 5,000 on 2026-11-09 using one ledger adjustment.
+History, login password and sessions are preserved. Persisted balance was verified.
+Subsequent account activity: Celestia purchased for 280 coins at 15:01:39 UTC.
+Final observed balance: 4,720. This later purchase was preserved.
+
+Deployment: 1726c6d activated successfully on space.minaracademy.uz.
+Container health check passed. Public rocket asset matched the tested file.
+Other service container IDs were unchanged by this deployment.
+
+Validation: production Vinext build; existing enterprise UI and appearance suites;
+browser QA for desktop day/night, compact sidebar, mobile menu, animation, reduced
+motion, calm mode, offscreen pause, horizontal overflow and the course action.
+
+Source is preserved in source.bundle and source.patch. The bundle applies after 6a2d7ca.
+Runtime output is in runtime/dist. Browser screenshots are in qa/.
+Activation checks the prior deployed version and automatically restores it on failure.
+
+Image generation: built-in image_gen tool, not the fallback CLI.
+Original output saved here as rocket-source.png.
+Website asset: runtime/dist/client/images/cosmic/rocket-flight.webp.
+Final prompt:
+Use case: background-extraction. Input image is the existing Minar Academy dashboard hero, edit target. Create ONE isolated rocket sprite for a professional animated website hero. Extract and preserve the design of the pearl-white rounded 3D rocket with purple nose, rose-pink fins, copper-gold trim, and dark violet glossy porthole. Straighten it so its long axis is perfectly vertical, nose pointing straight UP, engine nozzle centered at the bottom. Entire rocket centered, fully visible, occupying about 85 percent of the portrait canvas with small even margins. Preserve high-end softly lit 3D rendering and original materials. Remove EVERYTHING else: no exhaust flame, no smoke, no launchpad, no floating laptop, no planet, no stars, no ground, no cast ground shadow, no lettering. Background must be genuinely transparent alpha. Crisp clean silhouette, no halo, no rectangle. This sprite will be tilted and animated using CSS and will have a separately animated engine flame.
