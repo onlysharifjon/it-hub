@@ -1,11 +1,11 @@
 import { PageIntro, Initials, ViewTabs } from './ui/Workspace'
 import Overlay from './ui/Overlay'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'react-hot-toast'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import {
   faPlus, faPen, faUsers, faUserPlus, faUserMinus,
-  faBoxArchive, faBoxOpen, faArrowRight, faClock, faBookOpen,
+  faBoxArchive, faBoxOpen, faArrowRight, faClock, faBookOpen, faCalendarDays, faList,
 } from '@fortawesome/free-solid-svg-icons'
 import {
   fetchGroups, createGroup, updateGroup,
@@ -15,7 +15,8 @@ import {
 import useConfirm from './ui/useConfirm'
 import DateFilter from './DateFilter'
 import Pagination from './Pagination'
-import { STAGE_COLORS, STAGE_LABELS, STAGE_OPTIONS } from '../constants/domain'
+import GroupCalendar from './GroupCalendar'
+import { STAGE_LABELS, STAGE_OPTIONS } from '../constants/domain'
 
 const EMPTY_GROUP = { name: '', stage: 'foundation', teacher_id: '', tariff_id: '', course_price: '', schedule: '', lesson_time: '', start_date: '', telegram_chat_id: '' }
 
@@ -26,10 +27,13 @@ export default function Groups({ onOpenGroup }) {
   const [dateFilter, setDateFilter] = useState({ preset: 'all', date_from: '', date_to: '' })
   const [statusFilter, setStatusFilter] = useState('active')   // active | archived | all
   const [dayFilter, setDayFilter] = useState('all')   // all | Juft kunlar | Toq kunlar
+  const [view, setView] = useState('calendar')
   const [page, setPage] = useState(1)
   const [teachers, setTeachers] = useState([])
   const [allStudents, setAllStudents] = useState([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
+  const loadId = useRef(0)
   const [modal, setModal] = useState(null)
   const [form, setForm] = useState(EMPTY_GROUP)
   const [saving, setSaving] = useState(false)
@@ -37,56 +41,80 @@ export default function Groups({ onOpenGroup }) {
   const [addStudentId, setAddStudentId] = useState('')
   const [addTariffId, setAddTariffId] = useState('')
   const [tariffs, setTariffs] = useState([])
+  const showCalendar = view === 'calendar' && statusFilter !== 'archived'
 
   useEffect(() => {
-    load(dateFilter, page)
     fetchTeachers().then(r => setTeachers(r || [])).catch(() => setTeachers([]))
-    fetchStudents({ is_active: true, page_size: 100 }).then(r => setAllStudents(r.items || []))
-    fetchTariffs().then(r => setTariffs(r || []))
+    fetchStudents({ is_active: true, page_size: 100 }).then(r => setAllStudents(r.items || [])).catch(() => setAllStudents([]))
+    fetchTariffs().then(r => setTariffs(r || [])).catch(() => setTariffs([]))
   }, [])
 
-  async function load(df = dateFilter, p = page, sf = statusFilter, dyf = dayFilter) {
+  const load = useCallback(async () => {
+    const requestId = ++loadId.current
     setLoading(true)
+    setLoadError(false)
     try {
-      const res = await fetchGroups({
-        is_active: sf === 'all' ? undefined : sf === 'active',
-        schedule: dyf === 'all' ? undefined : dyf,
-        date_from: df.date_from || undefined,
-        date_to: df.date_to || undefined,
-        page: p, page_size: 20,
-      })
+      const params = {
+        is_active: statusFilter === 'all' ? undefined : statusFilter === 'active',
+        schedule: dayFilter === 'all' ? undefined : dayFilter,
+        // The API date filter is the group's start date, not its recurring lessons.
+        date_from: showCalendar ? undefined : dateFilter.date_from || undefined,
+        date_to: showCalendar ? undefined : dateFilter.date_to || undefined,
+        page: showCalendar ? 1 : page, page_size: showCalendar ? 100 : 20,
+      }
+      const res = await fetchGroups(params)
+      if (requestId !== loadId.current) return
+      if (showCalendar) {
+        // Every group must be available on every calendar date, beyond the first page.
+        for (let nextPage = 2; nextPage <= (res.meta?.total_pages || 1); nextPage++) {
+          const next = await fetchGroups({ ...params, page: nextPage })
+          if (requestId !== loadId.current) return
+          res.items.push(...next.items)
+        }
+      } else if (res.meta && page > res.meta.total_pages) {
+        setPage(Math.max(1, res.meta.total_pages))
+        return
+      }
       setData(res)
     }
-    catch { toast.error("Yuklab bo'lmadi") }
-    finally { setLoading(false) }
-  }
+    catch { if (requestId === loadId.current) setLoadError(true) }
+    finally { if (requestId === loadId.current) setLoading(false) }
+  }, [showCalendar, statusFilter, dayFilter, dateFilter, page])
+
+  useEffect(() => {
+    load()
+    return () => { loadId.current++ }
+  }, [load])
 
   function handleDateFilter(df) {
     setDateFilter(df)
     setPage(1)
-    load(df, 1)
   }
 
   function handleStatusFilter(sf) {
     setStatusFilter(sf)
     setPage(1)
-    load(dateFilter, 1, sf)
   }
 
   function handleDayFilter(dyf) {
     setDayFilter(dyf)
     setPage(1)
-    load(dateFilter, 1, statusFilter, dyf)
   }
 
   function handlePageChange(p) {
     setPage(p)
-    load(dateFilter, p)
+  }
+
+  function handleViewChange(nextView) {
+    setView(nextView)
+    setPage(1)
   }
 
   async function loadDetail(id) {
-    const g = await getGroup(id)
-    setDetailGroup(g)
+    try {
+      const g = await getGroup(id)
+      setDetailGroup(g)
+    } catch (e) { toast.error(e.message) }
   }
 
   function openAdd() {
@@ -135,7 +163,7 @@ export default function Groups({ onOpenGroup }) {
         toast.success('Saqlandi')
       }
       setModal(null)
-      load(dateFilter, page)
+      load()
     } catch (e) { toast.error(e.message) }
     finally { setSaving(false) }
   }
@@ -153,7 +181,7 @@ export default function Groups({ onOpenGroup }) {
     try {
       await updateGroup(g.id, { is_active: !g.is_active })
       toast.success(g.is_active ? 'Guruh arxivga olindi' : 'Guruh arxivdan chiqarildi')
-      load(dateFilter, page)
+      load()
     } catch { toast.error('Xatolik') }
   }
 
@@ -166,6 +194,7 @@ export default function Groups({ onOpenGroup }) {
       setAddStudentId('')
       setAddTariffId('')
       toast.success("Talaba qo'shildi")
+      load()
     } catch (e) { toast.error(e.message) }
   }
 
@@ -174,45 +203,58 @@ export default function Groups({ onOpenGroup }) {
       await removeStudentFromGroup(detailGroup.id, studentId)
       await loadDetail(detailGroup.id)
       toast.success("Talaba chiqarildi")
+      load()
     } catch (e) { toast.error(e.message) }
   }
 
   const membersInDetail = detailGroup?.members?.map(m => m.student_id) || []
   const availableStudents = allStudents.filter(s => !membersInDetail.includes(s.id))
 
+  function renderGroups(items) {
+    return (
+      <div className="cohort-list">
+        <div className="cohort-list-labels"><span>Guruh / o‘qituvchi</span><span>Dars jadvali</span><span>O‘quv jarayoni</span><span>Guruh boshqaruvi</span></div>
+        {items.map((g, i) => <article key={g.id} className={'cohort-row' + (!g.is_active ? ' is-archived' : '')}>
+          <button className="cohort-identity" onClick={() => onOpenGroup(g)} aria-label={g.name + ' guruhini ochish'}><span className={'cohort-symbol tone-' + (i % 3)}><FontAwesomeIcon icon={faBookOpen} /></span><span><small>{g.course_name || STAGE_LABELS[g.stage || 'foundation']}</small><strong>{g.name}</strong><span><Initials name={g.teacher_name} />{g.teacher_name || 'Ustoz biriktirilmagan'}</span></span></button>
+          <div className="cohort-schedule"><strong><FontAwesomeIcon icon={faClock} />{g.lesson_time || 'Vaqt belgilanmagan'}</strong><span>{g.schedule || 'Jadval belgilanmagan'}</span><small>{g.student_count} ta talaba · {Number(g.course_price).toLocaleString()} so‘m / oy</small></div>
+          <div className="cohort-progress"><div><span>{g.completed_lessons}/{g.total_lessons} dars</span><strong>{g.progress_pct}%</strong></div><div className="cohort-track"><i style={{ width: Math.min(100, Math.max(0, Number(g.progress_pct) || 0)) + '%' }} /></div><small>{g.remaining_lessons > 0 ? g.remaining_lessons + ' ta dars qoldi' : 'Kurs yakunlangan'}</small></div>
+          <div className="cohort-actions"><button className="button secondary small" onClick={() => loadDetail(g.id)}><FontAwesomeIcon icon={faUsers} /> Talabalar</button><div><button className="btn-icon" aria-label={g.name + ' guruhini tahrirlash'} title="Tahrirlash" onClick={() => openEdit(g)}><FontAwesomeIcon icon={faPen} /></button><button className="btn-icon" aria-label={g.is_active ? 'Arxivlash' : 'Arxivdan chiqarish'} title={g.is_active ? 'Arxivlash' : 'Arxivdan chiqarish'} onClick={() => handleToggle(g)}><FontAwesomeIcon icon={g.is_active ? faBoxArchive : faBoxOpen} /></button><button className="btn-icon" aria-label={g.name + ' tafsilotlari'} title="Guruhni ochish" onClick={() => onOpenGroup(g)}><FontAwesomeIcon icon={faArrowRight} /></button></div></div>
+        </article>)}
+        {items.length === 0 && <div className="cohort-empty"><FontAwesomeIcon icon={faUsers} /><h3>Guruhlar topilmadi</h3><p>Filtrlarni o‘zgartiring yoki yangi guruh yarating.</p></div>}
+      </div>
+    )
+  }
+
   return (
     <div className="page groups-studio">
       {confirmUI}
-      <PageIntro title="Guruhlar" eyebrow="Ta’lim jarayoni" description="Guruhlar, jadval va o‘quv dasturi bir joyda." actions={<button className="button" onClick={openAdd}><FontAwesomeIcon icon={faPlus} /> Guruh yaratish</button>} />
+      <PageIntro title="Guruhlar" eyebrow="Ta’lim jarayoni" description="Oylik kalendar va guruhlarning haftalik dars jadvali." actions={<button className="button" onClick={openAdd}><FontAwesomeIcon icon={faPlus} /> Guruh yaratish</button>} />
       <ViewTabs value={statusFilter} onChange={handleStatusFilter} items={[{ key: 'active', label: 'Faol guruhlar' }, { key: 'archived', label: 'Arxiv' }, { key: 'all', label: 'Barcha guruhlar' }]} />
       <div className="toolbar">
         <div className="segmented" role="group" aria-label="Kun bo'yicha filtr">
           {[['all', 'Barchasi'], ['Juft kunlar', 'Juft'], ['Toq kunlar', 'Toq']].map(([val, label]) => (
-            <button key={val} className={dayFilter === val ? 'active' : ''}
+            <button key={val} className={dayFilter === val ? 'active' : ''} aria-pressed={dayFilter === val}
               onClick={() => handleDayFilter(val)}>
               {label}
             </button>
           ))}
         </div>
-        <DateFilter value={dateFilter} onChange={handleDateFilter} />
-        {data.meta && <span className="table-count">Jami: <strong>{data.meta.total}</strong> ta guruh</span>}
+        {!showCalendar && <><span className="groups-filter-label">Boshlanish sanasi:</span><DateFilter value={dateFilter} onChange={handleDateFilter} /></>}
+        {!loading && !loadError && data.meta && <span className="table-count">Jami: <strong>{data.meta.total}</strong> ta guruh</span>}
+        {statusFilter !== 'archived' && <div className="segmented groups-view-switch" role="group" aria-label="Guruhlar ko‘rinishi">
+          <button className={showCalendar ? 'active' : ''} aria-pressed={showCalendar} onClick={() => handleViewChange('calendar')}><FontAwesomeIcon icon={faCalendarDays} /> Kalendar</button>
+          <button className={!showCalendar ? 'active' : ''} aria-pressed={!showCalendar} onClick={() => handleViewChange('list')}><FontAwesomeIcon icon={faList} /> Ro‘yxat</button>
+        </div>}
       </div>
 
-      {loading ? <div className="muted center">Yuklanmoqda...</div> : (
-        <>
-          <div className="cohort-list">
-            <div className="cohort-list-labels"><span>Guruh / o‘qituvchi</span><span>Dars jadvali</span><span>O‘quv jarayoni</span><span>Guruh boshqaruvi</span></div>
-            {(data.items || []).map((g, i) => <article key={g.id} className={'cohort-row' + (!g.is_active ? ' is-archived' : '')}>
-              <button className="cohort-identity" onClick={() => onOpenGroup(g)} aria-label={g.name + ' guruhini ochish'}><span className={'cohort-symbol tone-' + (i % 3)}><FontAwesomeIcon icon={faBookOpen} /></span><span><small>{g.course_name || STAGE_LABELS[g.stage || 'foundation']}</small><strong>{g.name}</strong><span><Initials name={g.teacher_name} />{g.teacher_name || 'Ustoz biriktirilmagan'}</span></span></button>
-              <div className="cohort-schedule"><strong><FontAwesomeIcon icon={faClock} />{g.lesson_time || 'Vaqt belgilanmagan'}</strong><span>{g.schedule || 'Jadval belgilanmagan'}</span><small>{g.student_count} ta talaba · {Number(g.course_price).toLocaleString()} so‘m / oy</small></div>
-              <div className="cohort-progress"><div><span>{g.completed_lessons}/{g.total_lessons} dars</span><strong>{g.progress_pct}%</strong></div><div className="cohort-track"><i style={{ width: Math.min(100, Math.max(0, Number(g.progress_pct) || 0)) + '%' }} /></div><small>{g.remaining_lessons > 0 ? g.remaining_lessons + ' ta dars qoldi' : 'Kurs yakunlangan'}</small></div>
-              <div className="cohort-actions"><button className="button secondary small" onClick={() => loadDetail(g.id)}><FontAwesomeIcon icon={faUsers} /> Talabalar</button><div><button className="btn-icon" aria-label={g.name + ' guruhini tahrirlash'} title="Tahrirlash" onClick={() => openEdit(g)}><FontAwesomeIcon icon={faPen} /></button><button className="btn-icon" aria-label={g.is_active ? 'Arxivlash' : 'Arxivdan chiqarish'} title={g.is_active ? 'Arxivlash' : 'Arxivdan chiqarish'} onClick={() => handleToggle(g)}><FontAwesomeIcon icon={g.is_active ? faBoxArchive : faBoxOpen} /></button><button className="btn-icon" aria-label={g.name + ' tafsilotlari'} title="Guruhni ochish" onClick={() => onOpenGroup(g)}><FontAwesomeIcon icon={faArrowRight} /></button></div></div>
-            </article>)}
-            {(data.items || []).length === 0 && <div className="cohort-empty"><FontAwesomeIcon icon={faUsers} /><h3>Guruhlar topilmadi</h3><p>Filtrlarni o‘zgartiring yoki yangi guruh yarating.</p></div>}
-          </div>
+      {loading && <div className="muted center" role="status">Jadval yuklanmoqda...</div>}
+      {loadError && <div className="group-load-error" role="alert"><span>Guruhlarni yuklab bo‘lmadi.</span><button className="button secondary small" onClick={load}>Qayta urinish</button></div>}
+      <div hidden={loading || loadError} aria-busy={loading}>
+        {showCalendar ? <GroupCalendar groups={data.items || []} onOpenGroup={onOpenGroup} renderGroups={renderGroups} onShowList={() => handleViewChange('list')} /> : <>
+          {renderGroups(data.items || [])}
           <Pagination meta={data.meta} onPageChange={handlePageChange} />
-        </>
-      )}
+        </>}
+      </div>
 
       {/* Group form modal */}
       {modal && (
