@@ -674,6 +674,8 @@ body.has-rail-sidebar .app-shell { grid-template-columns: var(--rail-w) 1fr; }
 }
 .nav-section-label:hover { color: var(--text-2); }
 .nav-section-label:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: var(--radius-sm); }
+.nav-section-title { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.nav-section-icon { font-size: 11px; opacity: .85; }
 .nav-group-chevron { font-size: 9px; opacity: .8; transition: transform var(--dur) var(--ease); }
 .nav-section-label.collapsed .nav-group-chevron { transform: rotate(-90deg); }
 

@@ -1,12 +1,15 @@
 import {
   faBook, faUserGraduate, faUsers, faCreditCard,
   faChartBar, faCalendarCheck, faTag, faWallet, faUserShield,
-  faChalkboardTeacher, faReceipt, faHeadset, faBullseye, faStar,
+  faChalkboardTeacher, faHeadset, faBullseye,
   faRightLeft, faBookOpen, faGraduationCap, faCommentDots, faPeopleRoof,
   faTriangleExclamation, faRobot, faBuilding, faComments, faMoneyBillWave,
   faSitemap, faListCheck, faUsersGear, faCashRegister, faDesktop,
   faRocket, faChartPie, faArrowDownLong, faFileInvoiceDollar, faBuildingColumns,
   faFileLines, faClockRotateLeft, faHandHoldingDollar, faMobileScreen, faCalendarDays,
+  faHouse, faAddressBook, faSackDollar, faTags, faGear, faEnvelopeOpenText, faIdBadge,
+  faCircleExclamation, faMoneyBillTransfer, faLayerGroup, faBookBookmark,
+  faMoneyCheckDollar, faCartShopping, faPercent,
 } from '@fortawesome/free-solid-svg-icons'
 
 /**
@@ -51,6 +54,7 @@ export const NAV_GROUPS = [
   {
     id: 'home',
     label: 'Bosh sahifa',
+    icon: faHouse,
     items: [
       { key: 'teacher_dashboard', label: 'Mening guruhlarim', icon: faChalkboardTeacher, tone: TONE.dashboard, roles: ['teacher'] },
       { key: 'dashboard',         label: 'Dashboard',         icon: faChartBar,          tone: TONE.dashboard, roles: ['admin'] },
@@ -59,6 +63,7 @@ export const NAV_GROUPS = [
   {
     id: 'crm',
     label: 'CRM',
+    icon: faAddressBook,
     items: [
       { key: 'work_center',   label: 'Ishlarim',      icon: faListCheck,   tone: TONE.attendance,    roles: ['hunter', 'call_center', 'admin'] },
       { key: 'team_activity', label: 'Jamoa faoliyati', icon: faUsersGear, tone: TONE.users,         roles: ['admin'] },
@@ -70,7 +75,7 @@ export const NAV_GROUPS = [
       { key: 'chatbot',       label: 'Chatbot',       icon: faComments,    tone: TONE.chatbot,       roles: ['hunter', 'admin'] },
       { key: 'feedbacks',     label: 'Izohlar',       icon: faCommentDots, tone: TONE.notifications, roles: ['call_center', 'admin'], badge: 'feedback' },
       { key: 'parents',       label: 'Ota-onalar',    icon: faPeopleRoof,  tone: TONE.students,      roles: ['hunter', 'admin'] },
-      { key: 'parent_engagement', label: 'Ota-ona murojaatlari', icon: faComments,
+      { key: 'parent_engagement', label: 'Ota-ona murojaatlari', icon: faEnvelopeOpenText,
         tone: TONE.notifications, roles: ['admin', 'support_teacher', 'teacher', 'hunter'] },
       { key: 'computers',     label: 'Kompyuterlar',  icon: faDesktop,     tone: TONE.groups,        roles: ['hunter', 'admin'] },
     ],
@@ -78,6 +83,7 @@ export const NAV_GROUPS = [
   {
     id: 'education',
     label: "Ta'lim",
+    icon: faGraduationCap,
     items: [
       { key: 'students',         label: 'Talabalar',      icon: faUserGraduate,     tone: TONE.students,   roles: ['admin', 'support_teacher', 'hunter', 'sales', 'call_center'] },
       { key: 'groups',           label: 'Guruhlar',       icon: faUsers,            tone: TONE.groups,     roles: ['admin', 'support_teacher', 'hunter', 'sales', 'call_center'], alsoActiveOn: ['group_detail'] },
@@ -86,7 +92,7 @@ export const NAV_GROUPS = [
       { key: 'academic',         label: 'Baholar va izohlar', icon: faGraduationCap, tone: TONE.academic,   roles: ['admin', 'support_teacher', 'teacher'] },
       { key: 'lessons',          label: 'Dars rejalari',  icon: faBook,             tone: TONE.academic,   roles: ['admin', 'support_teacher', 'teacher'], expandable: 'categories' },
       { key:'space_study',label:'SPACE ta’lim',icon:faBookOpen,tone:TONE.academic,roles:['admin','support_teacher','teacher'] },
-      { key:'space_orders',label:'SPACE buyurtmalari',icon:faReceipt,tone:TONE.students,roles:['admin','support_teacher'] },
+      { key:'space_orders',label:'SPACE buyurtmalari',icon:faCartShopping,tone:TONE.students,roles:['admin','support_teacher'] },
       { key: 'minar_accounts',   label: 'Minar Space',    icon: faRocket,           tone: TONE.students,   roles: ['admin', 'support_teacher', 'teacher'] },
     ],
   },
@@ -95,6 +101,7 @@ export const NAV_GROUPS = [
     // ham bo'lishi kerak (backend/finance/permissions.py; admin — hammasi).
     id: 'fin',
     label: 'Moliya',
+    icon: faSackDollar,
     items: [
       { key: 'fin_overview', label: "Umumiy ko'rinish",    icon: faChartPie,          tone: TONE.finance,  roles: ['admin', 'finance'], perm: 'finance.dashboard' },
       { key: 'fin_income',   label: 'Kirimlar',            icon: faArrowDownLong,     tone: TONE.payments, roles: ['admin', 'finance'], perm: ['finance.clients', 'finance.income'] },
@@ -108,35 +115,38 @@ export const NAV_GROUPS = [
   {
     id: 'finance',
     label: "To'lov va tariflar",
+    icon: faTags,
     items: [
       { key: 'payments',         label: "To'lovlar",         icon: faCreditCard,     tone: TONE.payments, roles: ['admin', 'hunter'] },
-      { key: 'expenses',         label: 'Xarajatlar',        icon: faReceipt,        tone: TONE.expenses, roles: ['admin', 'hunter'] },
+      { key: 'expenses',         label: 'Xarajatlar',        icon: faMoneyBillTransfer,        tone: TONE.expenses, roles: ['admin', 'hunter'] },
       { key: 'cashbox',          label: 'Kassa',             icon: faCashRegister,   tone: TONE.payments, roles: ['admin'] },
       { key: 'finance',          label: 'Moliya hisoboti',   icon: faWallet,         tone: TONE.finance,  roles: ['admin'] },
       { key: 'tariffs',          label: 'Tariflar',          icon: faTag,            tone: TONE.finance,  roles: ['admin'] },
-      { key: 'courses',          label: 'Kurslar',           icon: faBookOpen,       tone: TONE.finance,  roles: ['admin'] },
-      { key: 'special',          label: 'Special chegirma',  icon: faStar,           tone: TONE.finance,  roles: ['admin'] },
-      { key: 'teacher_salaries', label: "O'qituvchi maoshi", icon: faChalkboardTeacher, tone: TONE.salary, roles: ['admin'] },
+      { key: 'courses',          label: 'Kurslar',           icon: faLayerGroup,       tone: TONE.finance,  roles: ['admin'] },
+      { key: 'special',          label: 'Special chegirma',  icon: faPercent,           tone: TONE.finance,  roles: ['admin'] },
+      { key: 'teacher_salaries', label: "O'qituvchi maoshi", icon: faMoneyCheckDollar, tone: TONE.salary, roles: ['admin'] },
       { key: 'salary',           label: 'Ish haqi',          icon: faMoneyBillWave,  tone: TONE.salary,   roles: ['admin'] },
     ],
   },
   {
     id: 'people',
     label: 'Xodimlar',
+    icon: faIdBadge,
     items: [
-      { key: 'employees',      label: 'Xodimlar',           icon: faUsers,               tone: TONE.audit, roles: ['audit', 'admin'] },
+      { key: 'employees',      label: 'Xodimlar',           icon: faIdBadge,               tone: TONE.audit, roles: ['audit', 'admin'] },
       { key: 'audit_warnings', label: 'Ogohlantirishlar',   icon: faTriangleExclamation, tone: TONE.audit, roles: ['audit', 'admin'] },
-      { key: 'my_warnings',    label: 'Ogohlantirishlarim', icon: faTriangleExclamation, tone: TONE.audit, roles: EXCEPT('audit', 'admin') },
+      { key: 'my_warnings',    label: 'Ogohlantirishlarim', icon: faCircleExclamation, tone: TONE.audit, roles: EXCEPT('audit', 'admin') },
       { key: 'users',          label: 'Foydalanuvchilar',   icon: faUserShield,          tone: TONE.users, roles: ['admin'] },
     ],
   },
   {
     id: 'system',
     label: 'Tizim',
+    icon: faGear,
     items: [
       { key: 'branches', label: 'Filiallar', icon: faBuilding, tone: TONE.settings, roles: ['admin'] },
       { key: 'bot_admin', label: 'Bot boshqaruvi', icon: faRobot, tone: TONE.settings, roles: ['admin'] },
-      { key:'space_guides',label:'Yo‘riqnomalar',icon:faFileLines,tone:TONE.settings,roles:['admin'] },
+      { key:'space_guides',label:'Yo‘riqnomalar',icon:faBookBookmark,tone:TONE.settings,roles:['admin'] },
       { key: 'parent_release', label: 'Mobil ilova', icon: faMobileScreen, tone: TONE.settings, roles: ['admin'] },
     ],
   },
