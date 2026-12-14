@@ -50,6 +50,24 @@ def account_creator(credentials: HTTPAuthorizationCredentials = Depends(_bearer)
     return user
 
 
+# Space'ni ommaviy o'chirish/yoqish huquqi: admin + shu ro'yxatdagi xodimlar (username).
+# Support teacher'lardan olingan; hozir o'qituvchi Mustafoyev O'ktam (mr_uktam) boshqaradi.
+SPACE_LOCK_USERNAMES = {u.strip().lower() for u in os.getenv("SPACE_LOCK_USERNAMES", "mr_uktam").split(",") if u.strip()}
+
+
+def can_lock_space(user: models.User) -> bool:
+    return user.role == UserRole.admin.value or (user.username or "").lower() in SPACE_LOCK_USERNAMES
+
+
+def space_lock_user(credentials: HTTPAuthorizationCredentials = Depends(_bearer),
+                    db: Session = Depends(get_db)) -> models.User:
+    from .. import main
+    user = main.require_auth(credentials, db)
+    if not can_lock_space(user):
+        raise HTTPException(status_code=403, detail="Space'ni yoqish/o'chirish huquqi yo'q")
+    return user
+
+
 def _account_groups(db: Session, user: models.User):
     query = db.query(models.Group).filter(models.Group.is_active.is_(True))
     if user.role == UserRole.teacher.value:
@@ -297,6 +315,9 @@ def _lock_state(db: Session) -> dict:
         "all_by": who(all_lock) if all_lock else None,
         "groups": [{"group_id": l.group_id, "name": group_names.get(l.group_id, f"#{l.group_id}"),
                     "since": tz.isoformat(l.created_at), "by": who(l)} for l in locks if l.group_id],
+        # Guruh tanlash uchun — barcha faol guruhlar (o'qituvchi bo'lsa ham)
+        "all_groups": [{"id": g.id, "name": g.name} for g in db.query(models.Group).filter(
+            models.Group.is_active.is_(True)).order_by(models.Group.name, models.Group.id).all()],
         "suspended": db.query(MinarAccount.id).filter(MinarAccount.bulk_suspended.is_(True)).count(),
         "active": db.query(MinarAccount.id).filter(MinarAccount.is_active.is_(True)).count(),
     }
@@ -308,13 +329,13 @@ class SpaceLockRequest(BaseModel):
 
 
 @router.get("/space-lock")
-def space_lock_state(db: Session = Depends(get_db), user: models.User = Depends(staff_user)):
+def space_lock_state(db: Session = Depends(get_db), user: models.User = Depends(space_lock_user)):
     return _lock_state(db)
 
 
 @router.post("/space-lock")
 def set_space_lock(payload: SpaceLockRequest, db: Session = Depends(get_db),
-                   user: models.User = Depends(staff_user)):
+                   user: models.User = Depends(space_lock_user)):
     """Space kirishini o'chirish/yoqish. O'chirilganda login-parol, QR va ochiq sessiyalar ishlamaydi."""
     if payload.group_id is not None:
         group = db.query(models.Group).filter(models.Group.id == payload.group_id).first()

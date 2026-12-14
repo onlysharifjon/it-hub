@@ -65,7 +65,8 @@ export default function MinarAccounts({ currentUser }) {
   const [lockModal, setLockModal] = useState(false)
   const [lockGroupId, setLockGroupId] = useState('')
 
-  useEffect(() => { if (canManage) fetchSpaceLock().then(setLock).catch(() => {}) }, [canManage])
+  // Huquq backend'da (admin + belgilangan xodim); ruxsat bo'lmasa 403 — panel ko'rinmaydi
+  useEffect(() => { fetchSpaceLock().then(setLock).catch(() => setLock(null)) }, [])
 
   async function applyLock(groupId, locked, label) {
     const ok = await ask({
@@ -92,7 +93,6 @@ export default function MinarAccounts({ currentUser }) {
 
   function openLockModal() {
     setLockGroupId('')
-    loadGroups()
     setLockModal(true)
   }
 
@@ -287,7 +287,7 @@ export default function MinarAccounts({ currentUser }) {
         </div>}
       />
 
-      {canManage && lock && (
+      {lock && (
         <div className={`space-lock-panel${lock.all ? ' is-locked' : ''}`} role="region" aria-label={uiText("Space kirishini boshqarish")}
           style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between',
             padding: '12px 16px', margin: '0 0 14px', borderRadius: 10,
@@ -457,15 +457,14 @@ export default function MinarAccounts({ currentUser }) {
               <p className="text-muted" style={{ fontSize: 13, marginTop: 0 }}>{uiText("Tanlangan guruh o'quvchilarining Space login-parollari ishlamay qoladi. Guruhga keyin qo'shilganlarni o'chirish uchun «O'chirish»ni qayta bosing.")}</p>
               <label htmlFor="space-lock-group">{uiText("Guruh")}</label>
               <div style={{ display: 'flex', gap: 8 }}>
-                <select id="space-lock-group" className="field" value={lockGroupId} disabled={groupsLoading || lockBusy} onChange={e => setLockGroupId(e.target.value)}>
-                  <option value="">{groupsLoading ? uiText("Guruhlar yuklanmoqda...") : uiText("Guruhni tanlang...")}</option>
-                  {groups.map(g => <option key={g.id} value={g.id}>{g.name}{lock.groups.some(l => l.group_id === g.id) ? ' 🔒' : ''}</option>)}
+                <select id="space-lock-group" className="field" value={lockGroupId} disabled={lockBusy} onChange={e => setLockGroupId(e.target.value)}>
+                  <option value="">{uiText("Guruhni tanlang...")}</option>
+                  {(lock.all_groups || []).map(g => <option key={g.id} value={g.id}>{g.name}{lock.groups.some(l => l.group_id === g.id) ? ' 🔒' : ''}</option>)}
                 </select>
                 <button className="button danger" disabled={lockBusy || !lockGroupId}
-                  onClick={() => applyLock(Number(lockGroupId), true, groups.find(g => String(g.id) === lockGroupId)?.name || uiText("Guruh"))}>
+                  onClick={() => applyLock(Number(lockGroupId), true, (lock.all_groups || []).find(g => String(g.id) === lockGroupId)?.name || uiText("Guruh"))}>
                   <FontAwesomeIcon icon={faPowerOff} />{uiText("O'chirish")}</button>
               </div>
-              {groupsError && <p role="alert">{groupsError}</p>}
               <h4 style={{ margin: '16px 0 6px' }}>{uiText("O'chirilgan guruhlar")}</h4>
               {lock.groups.length === 0
                 ? <p className="text-muted">{uiText("Hozircha yo'q")}</p>
