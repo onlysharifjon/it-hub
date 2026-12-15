@@ -101,15 +101,14 @@ def test_group_lock_reapply_covers_new_members(client, db, metodist_token, admin
     assert rows[late.id]['bulk_suspended'] is True and rows[late.id]['is_active'] is False
 
 
-def test_only_admin_and_designated_teacher_can_lock(client, db, metodist_token, teacher_token, admin_token, monkeypatch):
+def test_only_admin_support_teacher_and_designated_teacher_can_lock(client, db, metodist_token, teacher_token, admin_token, monkeypatch):
     from backend.minar import admin as space_admin
     from backend.tests.conftest import _create_user, _login
     a, ca = new_account(client, db, metodist_token, 'Lock Perm Student')
     group = db.query(models.Group).one()
     other_group = models.Group(name='Zeta other', is_active=True); db.add(other_group); db.commit()
-    # Support teacher endi boshqara olmaydi, oddiy o'qituvchi ham
-    assert client.get(LOCK, headers=H(metodist_token)).status_code == 403
-    assert client.post(LOCK, headers=H(metodist_token), json={'locked': True}).status_code == 403
+    # Support teacher (metodist) Support Teacher sifatida ruxsatli; oddiy o'qituvchi emas
+    assert client.get(LOCK, headers=H(metodist_token)).status_code == 200
     assert client.post(LOCK, headers=H(teacher_token), json={'locked': True}).status_code == 403
     uktam = _create_user(db, 'mr_uktam', 'test-password', models.UserRole.teacher)
     token = _login(client, uktam.username, 'test-password')

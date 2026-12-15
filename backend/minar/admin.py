@@ -50,13 +50,15 @@ def account_creator(credentials: HTTPAuthorizationCredentials = Depends(_bearer)
     return user
 
 
-# Space'ni ommaviy o'chirish/yoqish huquqi: admin + shu ro'yxatdagi xodimlar (username).
-# Support teacher'lardan olingan; hozir o'qituvchi Mustafoyev O'ktam (mr_uktam) boshqaradi.
+# Space'ni ommaviy o'chirish/yoqish huquqi: admin, support teacher (metodist) va
+# SPACE_LOCK_USERNAMES ro'yxatidagi xodimlar (sukut: o'qituvchi Mustafoyev O'ktam — mr_uktam).
 SPACE_LOCK_USERNAMES = {u.strip().lower() for u in os.getenv("SPACE_LOCK_USERNAMES", "mr_uktam").split(",") if u.strip()}
 
 
 def can_lock_space(user: models.User) -> bool:
-    return user.role == UserRole.admin.value or (user.username or "").lower() in SPACE_LOCK_USERNAMES
+    if user.role in (UserRole.admin.value, UserRole.metodist.value):
+        return True
+    return (user.username or "").lower() in SPACE_LOCK_USERNAMES
 
 
 def space_lock_user(credentials: HTTPAuthorizationCredentials = Depends(_bearer),
