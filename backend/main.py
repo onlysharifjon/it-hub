@@ -4130,9 +4130,19 @@ def get_attendance(
         .filter(models.GroupStudent.group_id == group_id)
         .all()
     )
-    # Faqat hozirgi a'zolar (guruhdan chiqqanlar davomat ro'yxatida ko'rinmaydi;
-    # ularning tarixi moliya hisobida core_calc orqali saqlanadi)
-    members = [m for m in all_members if m.left_at is None]
+    # Hozirgi a'zolar + guruhdan chiqqan, lekin SHU OYDA darslarda qatnashgan
+    # talabalar (ularning davomatini o'qituvchi tahrirlay olishi kerak; aks holda
+    # maosh manbai bo'lgan yozuvlar ko'rinmay qoladi). Faqat darsga kelmagan
+    # chiqqan talabalar ro'yxatda ko'rinmaydi.
+    attended_ids = {
+        sid for (sid,) in db.query(models.Attendance.student_id)
+        .filter(
+            models.Attendance.group_id == group_id,
+            extract("month", models.Attendance.lesson_date) == month,
+            extract("year", models.Attendance.lesson_date) == year,
+        ).distinct().all()
+    }
+    members = [m for m in all_members if m.left_at is None or m.student_id in attended_ids]
     student_ids = [m.student_id for m in members]
 
     records = (
