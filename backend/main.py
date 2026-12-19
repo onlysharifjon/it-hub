@@ -2335,6 +2335,9 @@ def teacher_my_dashboard(
         # Shu oyda a'zo bo'lganlar + a'zoligi saqlanmagan bo'lsa ham shu
         # o'qituvchi darsiga qatnashganlar (davomat — maosh manbai)
         month_members = core_calc.members_covering_month(g.members, sel_month, sel_year)
+        # Ro'yxat va soni faqat hozirgi a'zolar (left_at yo'q). Chiqqan talabaning
+        # ulushi esa oylik hisobida (group_salary/total_salary) saqlanib qoladi.
+        current_ids = {m.student_id for m in g.members if m.left_at is None}
         g_att = att_map.get(g.id, {})
         student_ids = list(dict.fromkeys([m.student_id for m in month_members] + list(g_att)))
 
@@ -2344,6 +2347,8 @@ def teacher_my_dashboard(
             it = g_att.get(sid)
             share = it["share"] if it else Decimal(0)
             group_salary += share
+            if sid not in current_ids:
+                continue
             student_salaries.append({
                 "student_id":   sid,
                 "student_name": it["student_name"] if it else student_name_map.get(sid, ""),
@@ -2352,7 +2357,7 @@ def teacher_my_dashboard(
             })
 
         total_salary   += group_salary
-        total_students += len(month_members)
+        total_students += len(current_ids)
 
         groups_out.append({
             "id":                      g.id,
@@ -2362,7 +2367,7 @@ def teacher_my_dashboard(
             "schedule":                g.schedule or "",
             "lesson_time":             g.lesson_time or "",
             "start_date":              str(g.start_date) if g.start_date else None,
-            "student_count":           len(month_members),
+            "student_count":           len(current_ids),
             "total_lessons":           total_less,
             "completed_lessons":       completed,
             "progress_pct":            pct,
@@ -4125,9 +4130,9 @@ def get_attendance(
         .filter(models.GroupStudent.group_id == group_id)
         .all()
     )
-    # O'sha (month,year)da haqiqatan a'zo bo'lganlar — keyin boshqa guruhga
-    # o'tgan/chiqarilgan talaba ham o'sha oy uchun davomat tarixida ko'rinishi kerak.
-    members = core_calc.members_covering_month(all_members, month, year)
+    # Faqat hozirgi a'zolar (guruhdan chiqqanlar davomat ro'yxatida ko'rinmaydi;
+    # ularning tarixi moliya hisobida core_calc orqali saqlanadi)
+    members = [m for m in all_members if m.left_at is None]
     student_ids = [m.student_id for m in members]
 
     records = (
