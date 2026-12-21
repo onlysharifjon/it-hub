@@ -3578,7 +3578,10 @@ def today_groups(
             "schedule": g.schedule,
             "lesson_time": g.lesson_time,
             "teacher_name": g.teacher.full_name or g.teacher.username if g.teacher else None,
-            "student_count": len(core_calc.members_covering_date(g.members, ref_date)),
+            "student_count": sum(
+                1 for m in core_calc.members_covering_date(g.members, ref_date)
+                if m.student and not m.student.is_archived
+            ),
             "attendance_taken": taken > 0,
             "attendance_count": taken,
             "date": str(ref_date),
@@ -4127,7 +4130,11 @@ def get_attendance(
     )
     # O'sha (month,year)da haqiqatan a'zo bo'lganlar — keyin boshqa guruhga
     # o'tgan/chiqarilgan talaba ham o'sha oy uchun davomat tarixida ko'rinishi kerak.
-    members = core_calc.members_covering_month(all_members, month, year)
+    # Arxivlangan talabalar guruh ro'yxatida (davomat) ko'rinmaydi — ular faqat arxivda turadi
+    members = [
+        m for m in core_calc.members_covering_month(all_members, month, year)
+        if m.student and not m.student.is_archived
+    ]
     student_ids = [m.student_id for m in members]
 
     records = (
