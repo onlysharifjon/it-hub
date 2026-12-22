@@ -264,3 +264,128 @@ def test_wrong_or_missing_secret_does_not_fall_back(client, db, monkeypatch):
     monkeypatch.delenv("META_APP_SECRET")
     assert send(client, delivery(6), extra={"X-Webhook-Token": "test-make"}).status_code == 503
     assert db.get(Event, "6") is None
+
+
+def test_recovery_walks_pages_and_shares_webhook_inbox(client, db, monkeypatch):
+    assert send(client, delivery(1)).status_code == 200
+    calls = []
+
+    def reply(url, **kwargs):
+        assert kwargs["headers"]["Authorization"] == "Bearer test-page-token"
+        assert url.startswith("https://graph.facebook.com/v27.0/")
+        assert not kwargs["follow_redirects"]
+        if url.endswith("/me"):
+            return httpx.Response(200, json={"id": "123"})
+        if url.endswith("/999/leads"):
+            cursor = kwargs["params"].get("after")
+            calls.append(cursor)
+            if not cursor:
+                return httpx.Response(200, json={
+                    "data": [{"id": "1", "form_id": "999"}, {"id": "2", "form_id": "999"}],
+                    "paging": {"next": "https://example.invalid/next", "cursors": {"after": "next-batch"}},
+                })
+            return httpx.Response(200, json={"data": [{"id": "3", "form_id": "999"}]})
+        return graph_reply(url, **kwargs)
+
+    monkeypatch.setattr(httpx, "get", reply)
+    assert meta_leads.reconcile_forms() == (2, 0)
+    assert calls == [None, "next-batch"]
+    for _ in range(3):
+        assert meta_leads.process_one()
+    assert meta_leads.reconcile_forms() == (0, 0)
+    assert send(client, delivery(3)).status_code == 200
+    assert not meta_leads.process_one()
+    assert db.query(Event).count() == db.query(models.FacebookLead).count() == 3
+    assert db.query(models.Lead).count() == 1
+    assert db.query(models.LeadActivity).filter_by(action="duplicate").count() == 2
+
+
+def test_recovery_refuses_wrong_page(db, monkeypatch):
+    monkeypatch.setattr(meta_leads, "_graph", lambda path, params: {"id": "404"})
+    with pytest.raises(meta_leads.LeadError, match="wrong_page_token"):
+        meta_leads.reconcile_forms()
+    assert not db.query(Event).count()
+
+
+def test_bad_form_does_not_break_other_branch(db, monkeypatch):
+    monkeypatch.setenv("META_FORM_BRANCHES", '{"999": 2, "888": 1}')
+
+    def graph(path, params):
+        if path == "me":
+            return {"id": "123"}
+        if path == "999/leads":
+            return {"data": [{"id": "12", "form_id": "888"}]}
+        assert path == "888/leads"
+        return {"data": [{"id": "13", "form_id": "888"}]}
+
+    monkeypatch.setattr(meta_leads, "_graph", graph)
+    assert meta_leads.reconcile_forms() == (1, 1)
+    assert db.query(Event).one().leadgen_id == "13"
+
+
+def test_pagination_repeated_cursor_stops(db, monkeypatch):
+    def graph(path, params):
+        if path == "me":
+            return {"id": "123"}
+        return {"data": [], "paging": {"next": "next", "cursors": {"after": "repeated"}}}
+
+    monkeypatch.setattr(meta_leads, "_graph", graph)
+    assert meta_leads.reconcile_forms() == (0, 1)
+
+
+def test_short_phone_kept_for_review_without_false_merge(client, db, monkeypatch):
+    assert send(client, delivery(41, 42)).status_code == 200
+    phones = {"41": "+998 80 000 00 01", "42": "+998 00000001"}
+
+    def fetch(lead_id):
+        return {"id": lead_id, "form_id": "999", "field_data": [
+            {"name": "phone_number", "values": [phones[lead_id]]},
+        ]}
+
+    monkeypatch.setattr(meta_leads, "_fetch", fetch)
+    assert meta_leads.process_one() and meta_leads.process_one()
+    assert db.query(models.Lead).count() == 2
+    short = db.query(models.Lead).filter_by(phone=phones["42"]).one()
+    assert short.phone_key is None and 'tekshiring' in short.notes
+
+
+def test_worker_readiness_check_is_read_only(db, monkeypatch, capsys):
+    from backend import meta_check
+
+    def graph(path, params):
+        if path == "me":
+            return {"id": "123"}
+        if path == "999/leads":
+            return {"data": [{"id": "37", "form_id": "999"}]}
+        return {"id": "37", "form_id": "999", "field_data": [
+            {"name": "phone_number", "values": ["+998000000001"]},
+        ]}
+
+    monkeypatch.setattr(meta_leads, "_graph", graph)
+    assert meta_check.main() == 0
+    output = capsys.readouterr().out
+    assert "contact readable" in output
+    assert "+998000000001" not in output and "test-page-token" not in output
+    assert not db.query(Event).count() and not db.query(models.Lead).count()
+    monkeypatch.setenv("META_FORM_BRANCHES", '{"999": 999}')
+    assert meta_check.main() == 1
+
+
+def test_worker_detects_page_auth_error_without_credentials_in_output(db, monkeypatch, capsys):
+    from backend import meta_check
+
+    monkeypatch.setattr(httpx, "get", lambda *args, **kwargs: httpx.Response(401, text="private response"))
+    assert meta_check.main() == 1
+    output = capsys.readouterr().out
+    assert "graph_http_401" in output
+    assert "private response" not in output and "test-page-token" not in output
+
+
+def test_scheduler_starts_both_tasks_and_can_disable_scan(monkeypatch):
+    monkeypatch.setattr(meta_leads.threading.Thread, "start", lambda self: None)
+    monkeypatch.setenv("META_FORM_SYNC", "true")
+    assert [t.name for t in meta_leads.start_schedulers()] == ["meta_leads", "meta_form_sync"]
+    monkeypatch.setenv("META_FORM_SYNC", "false")
+    assert [t.name for t in meta_leads.start_schedulers()] == ["meta_leads"]
+    monkeypatch.delenv("META_PAGE_ACCESS_TOKEN")
+    assert meta_leads.start_schedulers() == []

@@ -347,7 +347,7 @@ app.include_router(meta_leads.router)
 @_on_startup
 def start_meta_leads():
     if SCHEDULERS_ENABLED:
-        meta_leads.start_scheduler()
+        meta_leads.start_schedulers()
 
 
 # ── Rate limiting (in-memory; single-process pm2 fork) ───────────────────────

@@ -160,7 +160,8 @@ def _crm_recipient_ids(db: Session):
 def _create_crm_lead(db: Session, *, full_name: Optional[str], phone: str,
                       email: Optional[str], form_name: Optional[str],
                       created_time_raw: Optional[str], phone_missing: bool = False,
-                      direct: bool = False, course: Optional[str] = None) -> models.Lead:
+                      direct: bool = False, course: Optional[str] = None,
+                      check_phone: bool = False) -> models.Lead:
     source = _get_or_create_facebook_source(db)
     # Takroriy ariza ham oddiy lid — u birinchi bosqichga ("Yangi") tushadi.
     # Ilgari bu yerda avtomatik yaratiladigan "Qayta ariza" bosqichi bor edi:
@@ -174,6 +175,8 @@ def _create_crm_lead(db: Session, *, full_name: Optional[str], phone: str,
     notes_lines = [f"Facebook Lead Ads orqali ({via}) avtomatik yaratildi."]
     if course:
         notes_lines.append(f"Yo'nalish: {course}")
+    if check_phone:
+        notes_lines.append("DIQQAT: Telefon raqami to'liq emas. Bog'lanishdan oldin tekshiring.")
     if phone_missing:
         notes_lines.append(
             "DIQQAT: Facebook'dan telefon raqami kelmagan (forma faqat email so'ragan bo'lishi mumkin) — "
@@ -190,7 +193,7 @@ def _create_crm_lead(db: Session, *, full_name: Optional[str], phone: str,
     lead = models.Lead(
         full_name=display_name,
         phone=phone,
-        phone_key=dedup_key(phone),
+        phone_key=None if check_phone else dedup_key(phone),
         course_interest=course,
         status=stage.slug if stage else models.LeadStatus.new.value,
         stage_id=stage.id if stage else None,
@@ -278,7 +281,12 @@ def save_application(db: Session, fb_lead: models.FacebookLead, created_time_raw
     db.flush()
     phone_missing = fb_lead.phone is None
     crm_phone = fb_lead.phone or f"no-phone-{fb_lead.id}"
-    existing_lead = None if phone_missing else _existing_lead_by_phone(db, crm_phone)
+    # Do not merge an incomplete +998 phone with an unrelated local number.
+    digits = re.sub(r"\D", "", crm_phone)
+    check_phone = direct and not phone_missing and (
+        len(digits) < 9 or (crm_phone.startswith("+998") and len(digits) != 12)
+    )
+    existing_lead = None if phone_missing or check_phone else _existing_lead_by_phone(db, crm_phone)
     if existing_lead is not None:
         # Bir raqam — bitta lid. Takroriy ariza mavjud lidga yoziladi.
         _register_repeat_application(
@@ -302,6 +310,7 @@ def save_application(db: Session, fb_lead: models.FacebookLead, created_time_raw
             course=course,
             phone_missing=phone_missing,
             direct=direct,
+            check_phone=check_phone,
         )
         fb_lead.lead_id = crm_lead.id
     return existing_lead is not None

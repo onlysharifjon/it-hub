@@ -93,6 +93,15 @@ def _events(payload, page):
                        next_attempt=_now())
 
 
+def _store_events(db, events):
+    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
+    ordered = sorted(events, key=lambda x: x["leadgen_id"])
+    if not ordered:
+        return 0
+    stmt = insert(Event).values(ordered).on_conflict_do_nothing(index_elements=["leadgen_id"])
+    return db.execute(stmt).rowcount
+
+
 def _enqueue(db, body):
     page = _page()
     try:
@@ -102,9 +111,7 @@ def _enqueue(db, body):
     if not events:
         return {"status": "ok"}
     try:
-        insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
-        for event in sorted(events, key=lambda x: x["leadgen_id"]):
-            db.execute(insert(Event).values(**event).on_conflict_do_nothing(index_elements=["leadgen_id"]))
+        _store_events(db, events)
         db.commit()
     except SQLAlchemyError:
         db.rollback()
@@ -142,16 +149,16 @@ class LeadError(Exception):
     """Only fixed diagnostic labels may be persisted or logged."""
 
 
-def _fetch(lead_id):
+def _graph(path, params):
     token = os.getenv("META_PAGE_ACCESS_TOKEN", "")
     version = os.getenv("META_GRAPH_VERSION", "v27.0")
-    if not token or not re.fullmatch(r"v[0-9]{1,2}\.[0-9]", version) or not _id(lead_id):
+    if not token or not re.fullmatch(r"v[0-9]{1,2}\.[0-9]", version) or not re.fullmatch(r"me|[0-9]{1,32}(?:/leads)?", path):
         raise LeadError("graph_config")
     try:
         response = httpx.get(
-            f"https://graph.facebook.com/{version}/{lead_id}",
+            f"https://graph.facebook.com/{version}/{path}",
             headers={"Authorization": f"Bearer {token}"},
-            params={"fields": "id,form_id,created_time,field_data"},
+            params=params,
             timeout=10.0, follow_redirects=False,
         )
         if response.status_code != 200:
@@ -159,7 +166,16 @@ def _fetch(lead_id):
         data = response.json()
     except (httpx.HTTPError, ValueError):
         raise LeadError("graph_transport") from None
-    if not isinstance(data, dict) or _id(data.get("id")) != lead_id:
+    if not isinstance(data, dict) or "error" in data:
+        raise LeadError("invalid_graph_response")
+    return data
+
+
+def _fetch(lead_id):
+    if not _id(lead_id):
+        raise LeadError("invalid_graph_lead")
+    data = _graph(lead_id, {"fields": "id,form_id,created_time,field_data"})
+    if _id(data.get("id")) != lead_id:
         raise LeadError("invalid_graph_lead")
     return data
 
@@ -269,6 +285,65 @@ def process_one():
     return True
 
 
+def _form_batches(page, form):
+    # Follow cursor values on the original Graph host only. The next URL
+    # itself can contain a token and must never be followed or logged.
+    query = {"fields": "id,form_id,ad_id", "limit": 100}
+    seen = set()
+    while True:
+        response = _graph(f"{form}/leads", query.copy())
+        if not isinstance(response.get("data"), list):
+            raise LeadError("invalid_form_response")
+        batch = []
+        for row in response["data"]:
+            if (not isinstance(row, dict) or _id(row.get("form_id")) != form
+                    or not _id(row.get("id"))):
+                raise LeadError("invalid_form_lead")
+            batch.append(dict(leadgen_id=_id(row["id"]), page_id=page, form_id=form,
+                              ad_id=_id(row.get("ad_id")), next_attempt=_now()))
+        yield batch
+        paging = response.get("paging") or {}
+        if not paging.get("next"):
+            return
+        cursor = (paging.get("cursors") or {}).get("after")
+        if not isinstance(cursor, str) or not cursor or cursor in seen:
+            raise LeadError("invalid_cursor")
+        seen.add(cursor)
+        query["after"] = cursor
+
+
+def reconcile_forms():
+    """Pull available IDs from each configured form, including older submissions."""
+    page = _page()
+    routes = _routes()
+    if _id(_graph("me", {"fields": "id"}).get("id")) != page:
+        raise LeadError("wrong_page_token")
+    count = failed = 0
+    for form in routes:
+        try:
+            for batch in _form_batches(page, form):
+                with SessionLocal.begin() as db:
+                    added = _store_events(db, batch)
+                count += added
+        except Exception as exc:
+            failed += 1
+            reason = str(exc) if isinstance(exc, LeadError) else type(exc).__name__
+            log.error("Meta form scan failed (%s)", reason)
+    log.info("Meta form scan added %d IDs, %d forms failed", count, failed)
+    return count, failed
+
+
+def _reconcile_loop():
+    while True:
+        try:
+            _, failed = reconcile_forms()
+            time.sleep(300 if failed else 900)
+        except Exception as exc:
+            reason = str(exc) if isinstance(exc, LeadError) else type(exc).__name__
+            log.error("Meta reconciliation unavailable (%s)", reason)
+            time.sleep(300)
+
+
 def _loop():
     while True:
         try:
@@ -279,18 +354,22 @@ def _loop():
             time.sleep(30)
 
 
-def start_scheduler():
+def start_schedulers():
     if not os.getenv("META_PAGE_ID"):
-        return None
+        return []
     try:
         _page()
         _routes()
     except (HTTPException, LeadError):
         log.error("Check META_PAGE_ID and META_FORM_BRANCHES before enabling the worker")
-        return None
+        return []
     if not os.getenv("META_PAGE_ACCESS_TOKEN"):
         log.error("META_PAGE_ACCESS_TOKEN missing, queued Meta leads will wait")
-        return None
-    thread = threading.Thread(target=_loop, name="meta_leads", daemon=True)
-    thread.start()
-    return thread
+        return []
+    threads = [threading.Thread(target=_loop, name="meta_leads", daemon=True)]
+    # Keep delivery running even during a slow historical import or Graph outage.
+    if os.getenv("META_FORM_SYNC", "true").lower() == "true":
+        threads.append(threading.Thread(target=_reconcile_loop, name="meta_form_sync", daemon=True))
+    for thread in threads:
+        thread.start()
+    return threads

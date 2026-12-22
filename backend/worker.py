@@ -25,9 +25,7 @@ def main() -> None:
         app_main.start_reminder_scheduler(force=True),
         weekly.start_scheduler(),       # Space: haftalik turnir + ota-onaga hisobot
     ]
-    lead_thread = meta_leads.start_scheduler()
-    if lead_thread is not None:
-        threads.append(lead_thread)
+    threads.extend(meta_leads.start_schedulers())
     push_thread = apns.start_scheduler()
     if push_thread is not None:
         threads.append(push_thread)
