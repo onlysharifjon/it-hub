@@ -1,9 +1,4 @@
-"""Facebook Lead Ads webhook — Make.com shu yerga POST qiladi.
-
-Oqim: Facebook Lead Ads -> Make.com -> POST /leads/facebook (bu fayl).
-Himoya: X-Webhook-Token header FACEBOOK_WEBHOOK_TOKEN'ga teng bo'lishi shart.
-Har doim 200 yoki 4xx qaytariladi (5xx emas) — aks holda Make xatolik deb
-qayta-qayta yuborib, dublikat lidlar hosil qiladi.
+"""Shared CRM storage for direct Meta Lead Ads and the legacy Make webhook.
 
 Har bir kelgan lid ikki joyga yoziladi:
   1. facebook_leads — xom capture jadvali (dedup/audit uchun).
@@ -29,14 +24,13 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from dotenv import load_dotenv
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from . import models, schemas
-from .database import get_db
 from .models import UserRole
-from .phone_utils import dedup_key, normalize_phone
+from .phone_utils import dedup_key
 
 load_dotenv()
 
@@ -48,13 +42,12 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname
 logger = logging.getLogger("facebook_leads")
 logger.setLevel(logging.INFO)
 
-router = APIRouter(tags=["facebook-leads"])
-
 DEDUP_WINDOW = timedelta(minutes=5)
 
 
-def _require_webhook_token(x_webhook_token: Optional[str] = Header(None, alias="X-Webhook-Token")) -> None:
-    if not FACEBOOK_WEBHOOK_TOKEN or not x_webhook_token or not secrets.compare_digest(x_webhook_token, FACEBOOK_WEBHOOK_TOKEN):
+def _require_webhook_token(x_webhook_token: Optional[str]) -> None:
+    if (not FACEBOOK_WEBHOOK_TOKEN or not x_webhook_token
+            or not secrets.compare_digest(x_webhook_token.encode(), FACEBOOK_WEBHOOK_TOKEN.encode())):
         logger.warning("Rad etildi: noto'g'ri yoki yo'q X-Webhook-Token")
         raise HTTPException(status_code=401, detail="Noto'g'ri webhook token")
 
@@ -75,7 +68,7 @@ def _parse_created_time(value: Optional[str]) -> Optional[datetime]:
     try:
         return datetime.fromisoformat(normalized)
     except ValueError:
-        logger.warning("created_time formatini o'qib bo'lmadi: %r", value)
+        logger.warning("Invalid Facebook created_time")
         return None
 
 
@@ -166,7 +159,8 @@ def _crm_recipient_ids(db: Session):
 
 def _create_crm_lead(db: Session, *, full_name: Optional[str], phone: str,
                       email: Optional[str], form_name: Optional[str],
-                      created_time_raw: Optional[str], phone_missing: bool = False) -> models.Lead:
+                      created_time_raw: Optional[str], phone_missing: bool = False,
+                      direct: bool = False, course: Optional[str] = None) -> models.Lead:
     source = _get_or_create_facebook_source(db)
     # Takroriy ariza ham oddiy lid — u birinchi bosqichga ("Yangi") tushadi.
     # Ilgari bu yerda avtomatik yaratiladigan "Qayta ariza" bosqichi bor edi:
@@ -176,7 +170,10 @@ def _create_crm_lead(db: Session, *, full_name: Optional[str], phone: str,
     stage = _default_stage(db)
     owner_id = _system_user_id(db)
 
-    notes_lines = ["Facebook Lead Ads orqali (Make.com webhook) avtomatik yaratildi."]
+    via = "Meta webhook" if direct else "Make.com webhook"
+    notes_lines = [f"Facebook Lead Ads orqali ({via}) avtomatik yaratildi."]
+    if course:
+        notes_lines.append(f"Yo'nalish: {course}")
     if phone_missing:
         notes_lines.append(
             "DIQQAT: Facebook'dan telefon raqami kelmagan (forma faqat email so'ragan bo'lishi mumkin) — "
@@ -194,6 +191,7 @@ def _create_crm_lead(db: Session, *, full_name: Optional[str], phone: str,
         full_name=display_name,
         phone=phone,
         phone_key=dedup_key(phone),
+        course_interest=course,
         status=stage.slug if stage else models.LeadStatus.new.value,
         stage_id=stage.id if stage else None,
         source_id=source.id,
@@ -231,7 +229,7 @@ def _create_crm_lead(db: Session, *, full_name: Optional[str], phone: str,
 
 def _register_repeat_application(db: Session, lead: models.Lead, *, full_name: Optional[str],
                                  phone: str, email: Optional[str], form_name: Optional[str],
-                                 created_time_raw: Optional[str]) -> None:
+                                 created_time_raw: Optional[str], course: Optional[str] = None) -> None:
     """Raqam bazada allaqachon bor — YANGI lid ochilmaydi.
 
     Bir raqam CRM'da faqat bitta qator bo'lishi kerak: aks holda o'sha odam
@@ -242,6 +240,8 @@ def _register_repeat_application(db: Session, lead: models.Lead, *, full_name: O
     """
     now = datetime.utcnow()
     bits = [f"Facebook'dan takroriy ariza ({now.strftime('%Y-%m-%d %H:%M')} UTC) — yangi lid ochilmadi."]
+    if course:
+        bits.append(f"Yo'nalish: {course}")
     if full_name and full_name != lead.full_name:
         bits.append(f"Formada ko'rsatilgan ism: {full_name}")
     if email:
@@ -271,19 +271,44 @@ def _register_repeat_application(db: Session, lead: models.Lead, *, full_name: O
         ))
 
 
-@router.post("/leads/facebook")
-def receive_facebook_lead(
-    payload: schemas.FacebookLeadIn,
-    request: Request,
-    db: Session = Depends(get_db),
-    _: None = Depends(_require_webhook_token),
-):
-    client_ip = request.client.host if request.client else None
+def save_application(db: Session, fb_lead: models.FacebookLead, created_time_raw: Optional[str],
+                     *, direct: bool = False, course: Optional[str] = None) -> bool:
+    """Save a capture and its CRM changes in the caller's transaction."""
+    db.add(fb_lead)
+    db.flush()
+    phone_missing = fb_lead.phone is None
+    crm_phone = fb_lead.phone or f"no-phone-{fb_lead.id}"
+    existing_lead = None if phone_missing else _existing_lead_by_phone(db, crm_phone)
+    if existing_lead is not None:
+        # Bir raqam — bitta lid. Takroriy ariza mavjud lidga yoziladi.
+        _register_repeat_application(
+            db, existing_lead,
+            full_name=fb_lead.full_name,
+            phone=crm_phone,
+            email=fb_lead.email,
+            form_name=fb_lead.form_name,
+            created_time_raw=created_time_raw,
+            course=course,
+        )
+        fb_lead.lead_id = existing_lead.id
+    else:
+        crm_lead = _create_crm_lead(
+            db,
+            full_name=fb_lead.full_name,
+            phone=crm_phone,
+            email=fb_lead.email,
+            form_name=fb_lead.form_name,
+            created_time_raw=created_time_raw,
+            course=course,
+            phone_missing=phone_missing,
+            direct=direct,
+        )
+        fb_lead.lead_id = crm_lead.id
+    return existing_lead is not None
+
+
+def receive_facebook_lead(payload: schemas.FacebookLeadIn, db: Session):
     raw_phone = _blank_to_none(payload.phone)
-    logger.info(
-        "Qabul qilindi: phone=%s full_name=%r form=%r ip=%s",
-        raw_phone, payload.full_name, payload.form_name, client_ip,
-    )
 
     # Telefon bo'lmagan (faqat email so'ragan forma) lidlarni dedup qila olmaymiz —
     # bunday holatda har doim yangi yozuv sifatida saqlaymiz (hech narsa yo'qolmasin).
@@ -320,10 +345,8 @@ def receive_facebook_lead(
             db.commit()
         except SQLAlchemyError:
             db.rollback()
-            logger.exception("Dublikatni birlashtirishda xatolik: phone=%s", raw_phone)
+            logger.error("Dublikatni birlashtirishda xatolik")
             raise HTTPException(status_code=400, detail="Lidni saqlab bo'lmadi")
-        logger.info("Dublikat, mavjud yozuv bilan birlashtirildi: phone=%s existing_id=%s existing_lead_id=%s",
-                    raw_phone, existing.id, existing.lead_id)
         return {"status": "ok", "lead_id": existing.id, "duplicate": True}
 
     fb_lead = models.FacebookLead(
@@ -336,42 +359,12 @@ def receive_facebook_lead(
         received_at=datetime.utcnow(),
     )
     try:
-        db.add(fb_lead)
-        db.flush()
-        phone_missing = fb_lead.phone is None
-        crm_phone = fb_lead.phone or f"no-phone-{fb_lead.id}"
-        existing_lead = None if phone_missing else _existing_lead_by_phone(db, crm_phone)
-        if existing_lead is not None:
-            # Bir raqam — bitta lid. Takroriy ariza mavjud lidga yoziladi.
-            _register_repeat_application(
-                db, existing_lead,
-                full_name=fb_lead.full_name,
-                phone=crm_phone,
-                email=fb_lead.email,
-                form_name=fb_lead.form_name,
-                created_time_raw=payload.created_time,
-            )
-            fb_lead.lead_id = existing_lead.id
-        else:
-            crm_lead = _create_crm_lead(
-                db,
-                full_name=fb_lead.full_name,
-                phone=crm_phone,
-                email=fb_lead.email,
-                form_name=fb_lead.form_name,
-                created_time_raw=payload.created_time,
-                phone_missing=phone_missing,
-            )
-            fb_lead.lead_id = crm_lead.id
+        duplicate_phone = save_application(db, fb_lead, payload.created_time)
         db.commit()
         db.refresh(fb_lead)
     except SQLAlchemyError:
         db.rollback()
-        logger.exception("Bazaga yozishda xatolik: phone=%s", raw_phone)
+        logger.error("Bazaga yozishda xatolik")
         raise HTTPException(status_code=400, detail="Lidni saqlab bo'lmadi")
 
-    logger.info(
-        "Saqlandi: facebook_lead_id=%s lead_id=%s phone=%s duplicate_phone=%s",
-        fb_lead.id, fb_lead.lead_id, fb_lead.phone, existing_lead is not None,
-    )
-    return {"status": "ok", "lead_id": fb_lead.id, "duplicate_phone": existing_lead is not None}
+    return {"status": "ok", "lead_id": fb_lead.id, "duplicate_phone": duplicate_phone}

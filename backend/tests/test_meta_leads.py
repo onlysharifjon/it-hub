@@ -1,0 +1,219 @@
+"""Synthetic Meta deliveries only. No access to the network or real contacts."""
+import hashlib
+import hmac
+import json
+from datetime import datetime, timedelta
+
+import httpx
+import pytest
+from sqlalchemy.exc import OperationalError
+
+from backend import facebook_leads, meta_leads, models
+from backend.models import MetaLeadEvent as Event
+
+PATH = "/leads/facebook"
+
+
+@pytest.fixture(autouse=True)
+def setup_meta(db, monkeypatch):
+    for key, value in {
+        "META_APP_SECRET": "test-secret",
+        "META_VERIFY_TOKEN": "test-verify",
+        "META_PAGE_ID": "123",
+        "META_BRANCH_ID": "2",
+        "META_PAGE_ACCESS_TOKEN": "test-page-token",
+        "META_GRAPH_VERSION": "v27.0",
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(facebook_leads, "FACEBOOK_WEBHOOK_TOKEN", "test-make")
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: pytest.fail("unexpected request"))
+    db.add_all([models.Branch(id=1, name="One", is_default=True),
+                models.Branch(id=2, name="Two")])
+    db.flush()
+    db.add_all([models.User(username="test-admin", role="admin", hashed_password="!"),
+                models.User(username="test-other", role="call_center", branch_id=1, hashed_password="!")])
+    db.commit()
+
+
+def delivery(*ids, page="123"):
+    return {"object": "page", "entry": [{"id": page, "changes": [
+        {"field": "leadgen", "value": {"page_id": page, "leadgen_id": i,
+                                       "ad_id": "555", "form_id": "999"}}
+        for i in ids
+    ]}]}
+
+
+def send(client, data, secret=b"test-secret", extra=None):
+    body = json.dumps(data, indent=1).encode()
+    signature = "sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest()
+    return client.post(PATH, content=body, headers={
+        "Content-Type": "application/json", "X-Hub-Signature-256": signature, **(extra or {})
+    })
+
+
+def graph_reply(url, **kwargs):
+    assert kwargs["headers"]["Authorization"] == "Bearer test-page-token"
+    assert kwargs["params"]["fields"] == "id,form_id,created_time,field_data"
+    assert url.startswith("https://graph.facebook.com/v27.0/")
+    assert "test-page-token" not in url
+    return httpx.Response(200, json={
+        "id": url.rsplit("/", 1)[1], "form_id": "999", "created_time": "2026-12-01T09:30:00+0500",
+        "field_data": [
+            {"name": "first_name", "values": ["Test"]}, {"name": "last_name", "values": ["Lead"]},
+            {"name": "phone_number", "values": ["+998 00 000 00 01"]},
+            {"name": "Qaysi yo‘nalish sizni qiziqtiradi?", "values": ["Dizayn"]},
+        ],
+    })
+
+
+def test_challenge_plain_text_exact_and_fail_closed(client, monkeypatch):
+    params = {"hub.mode": "subscribe", "hub.verify_token": "test-verify", "hub.challenge": "00102"}
+    response = client.get(PATH, params=params)
+    assert response.status_code == 200 and response.content == b"00102"
+    assert response.headers["content-type"].startswith("text/plain")
+    for key in params:
+        assert client.get(PATH, params={**params, key: ""}).status_code == 403
+    monkeypatch.delenv("META_VERIFY_TOKEN")
+    assert client.get(PATH, params=params).status_code == 403
+
+
+def test_reject_unsigned_tampered_and_invalid_batch(db, client):
+    payload = delivery(1)
+    assert client.post(PATH, json=payload).status_code == 401
+    legacy = {"X-Webhook-Token": "test-make"}
+    assert client.post(PATH, json=payload, headers=legacy).status_code == 422
+    assert send(client, payload, secret=b"bad", extra=legacy).status_code == 403
+    assert send(client, delivery(1, "../path")).status_code == 400
+    assert send(client, delivery(1, page="444")).status_code == 200
+    assert send(client, {"object": "page", "entry": [{"id": 123, "changes": [{"field": "feed"}]}]}).status_code == 200
+    assert not db.query(Event).count()
+    assert not db.query(models.Lead).count()
+
+
+def test_batch_retries_and_branch_isolation(client, db, monkeypatch):
+    db.add(models.Lead(full_name="Another branch", branch_id=1, phone="000000001",
+                       phone_key="000000001", created_by_id=db.query(models.User.id).first()[0]))
+    db.commit()
+    assert send(client, delivery("1", 1, 2)).status_code == 200
+    assert db.query(Event).count() == 2 and db.query(models.FacebookLead).count() == 0
+    monkeypatch.setattr(httpx, "get", graph_reply)
+    assert meta_leads.process_one()
+    lead = db.query(models.Lead).filter_by(branch_id=2).one()
+    assert lead.full_name == "Test Lead" and lead.course_interest == "Dizayn"
+    assert lead.phone_key == "000000001" and lead.is_shared
+    assert "Make.com" not in lead.notes and "999" in lead.notes
+    lead.status = "called"
+    lead.notes = "Staff note"
+    db.commit()
+    assert meta_leads.process_one()
+    assert send(client, delivery(1, 2)).status_code == 200
+    assert not meta_leads.process_one()
+    db.expire_all()
+    assert lead.notes.startswith("Staff note") and lead.status == "called"
+    assert db.query(models.Lead).count() == 2
+    assert db.query(models.FacebookLead).filter_by(lead_id=lead.id).count() == 2
+    assert db.query(models.FacebookLead).first().created_time == datetime(2026, 12, 1, 4, 30)
+    assert db.query(models.LeadActivity).filter_by(action="duplicate").count() == 1
+    assert db.query(models.Notification).count() == 2
+    assert all(e.processed_at and e.capture_id and not e.next_attempt for e in db.query(Event))
+
+
+def test_transient_failure_then_email_only(client, db, monkeypatch, caplog):
+    assert send(client, delivery(8)).status_code == 200
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: httpx.Response(429, text="private body"))
+    assert meta_leads.process_one()
+    event = db.get(Event, "8")
+    assert event.last_error == "graph_http_429" and event.attempts == 1
+    assert "private body" not in caplog.text and "test-page-token" not in caplog.text
+    assert not meta_leads.process_one()
+    event.next_attempt = datetime.utcnow() - timedelta(seconds=1)
+    db.commit()
+    monkeypatch.setattr(meta_leads, "_fetch", lambda i: {
+        "id": i, "field_data": [{"name": "email", "values": ["test@example.invalid"]}],
+    })
+    assert meta_leads.process_one()
+    db.expire_all()
+    assert event.attempts == 2 and event.last_error is None
+    assert db.query(models.Lead).one().phone.startswith("no-phone-")
+
+
+@pytest.mark.parametrize("data,reason", [
+    ({"id": "3"}, "missing_contact"),
+    ({"id": "3", "form_id": "12345"}, "form_mismatch"),
+    ({"id": "4"}, "invalid_graph_lead"),
+])
+def test_no_empty_or_mismatched_leads(client, db, monkeypatch, data, reason):
+    assert send(client, delivery(3)).status_code == 200
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: httpx.Response(200, json=data))
+    assert meta_leads.process_one()
+    assert db.get(Event, "3").last_error == reason
+    assert not db.query(models.Lead).count()
+
+
+def test_db_failure_rolls_back_capture(client, db, monkeypatch):
+    assert send(client, delivery(5)).status_code == 200
+    monkeypatch.setattr(httpx, "get", graph_reply)
+
+    def fail(db, *args, **kwargs):
+        db.add(models.FacebookLead())
+        db.flush()
+        raise OperationalError("unavailable", None, None)
+
+    monkeypatch.setattr(facebook_leads, "save_application", fail)
+    assert meta_leads.process_one()
+    assert not db.query(models.FacebookLead).count()
+    assert db.get(Event, "5").last_error == "OperationalError"
+
+
+def test_unconfigured_or_inactive_branch_never_falls_back(client, db, monkeypatch):
+    monkeypatch.setenv("META_BRANCH_ID", "50")
+    assert send(client, delivery(1)).status_code == 503
+    monkeypatch.delenv("META_BRANCH_ID")
+    assert send(client, delivery(1)).status_code == 503
+    assert not db.query(Event).count()
+
+
+def test_legacy_still_uses_distinct_token(client, db):
+    payload = {"phone": "+998 00 000 00 02", "full_name": "Legacy"}
+    assert client.post(PATH, json=payload).status_code == 401
+    for _ in range(2):
+        assert client.post(PATH, json=payload, headers={"X-Webhook-Token": "test-make"}).status_code == 200
+    assert db.query(models.Lead).one().full_name == "Legacy"
+    assert db.query(models.FacebookLead).count() == 1
+    assert not db.query(Event).count()
+
+
+def test_crash_lease_and_multi_entry_batch(client, db, monkeypatch):
+    data = delivery(7)
+    data["entry"].extend(delivery(8, page="444")["entry"])
+    data["entry"].extend(delivery(9)["entry"])
+    assert send(client, data).status_code == 200
+    assert db.get(Event, "8") is None
+    event = db.get(Event, "7")
+    event.next_attempt = datetime.utcnow() + timedelta(minutes=2)
+    event.attempts = 1
+    db.commit()
+    monkeypatch.setattr(httpx, "get", graph_reply)
+    assert meta_leads.process_one()
+    assert not meta_leads.process_one()
+    assert db.get(Event, "9").processed_at and not event.processed_at
+    event.next_attempt = datetime.utcnow() - timedelta(minutes=1)
+    db.commit()
+    assert meta_leads.process_one()
+    db.expire_all()
+    assert event.processed_at and event.attempts == 2
+
+
+def test_inbox_commit_failure_is_not_acknowledged(client, db, monkeypatch):
+    def fail(*args):
+        raise OperationalError("no database", None, None)
+
+    monkeypatch.setattr(meta_leads.Session, "commit", fail)
+    assert send(client, delivery(77)).status_code == 503
+    assert db.get(Event, "77") is None
+
+
+def test_wrong_or_missing_secret_does_not_fall_back(client, db, monkeypatch):
+    monkeypatch.delenv("META_APP_SECRET")
+    assert send(client, delivery(6), extra={"X-Webhook-Token": "test-make"}).status_code == 503
+    assert db.get(Event, "6") is None

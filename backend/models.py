@@ -508,8 +508,25 @@ class LeadReferralStat(Base):
     referrer = relationship("User", foreign_keys=[referrer_id])
 
 
+class MetaLeadEvent(Base):
+    """Durable leadgen inbox. Contact details stay in CRM, not in the queue."""
+    __tablename__ = "meta_lead_events"
+
+    leadgen_id = Column(String(32), primary_key=True)
+    page_id = Column(String(32), nullable=False)
+    form_id = Column(String(32))
+    ad_id = Column(String(32))
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
+    received_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    next_attempt = Column(DateTime, nullable=True, index=True)
+    attempts = Column(Integer, nullable=False, default=0)
+    last_error = Column(String(64))
+    processed_at = Column(DateTime)
+    capture_id = Column(Integer, ForeignKey("facebook_leads.id", ondelete="SET NULL"))
+
+
 class FacebookLead(Base):
-    """Facebook Lead Ads'dan Make.com orqali kelgan xom lidlar (dedup uchun alohida jadval)."""
+    """Raw captures from Meta Lead Ads or the legacy Make webhook."""
     __tablename__ = "facebook_leads"
 
     id = Column(Integer, primary_key=True, index=True)

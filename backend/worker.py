@@ -16,6 +16,7 @@ log = logging.getLogger("ithub.worker")
 
 def main() -> None:
     from . import main as app_main
+    from . import meta_leads
     from .minar import weekly
     from .parent import apns, digests
 
@@ -24,6 +25,9 @@ def main() -> None:
         app_main.start_reminder_scheduler(force=True),
         weekly.start_scheduler(),       # Space: haftalik turnir + ota-onaga hisobot
     ]
+    lead_thread = meta_leads.start_scheduler()
+    if lead_thread is not None:
+        threads.append(lead_thread)
     push_thread = apns.start_scheduler()
     if push_thread is not None:
         threads.append(push_thread)
