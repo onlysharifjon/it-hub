@@ -37,12 +37,26 @@ def _id(value):
     return str(value) if re.fullmatch(r"[0-9]{1,32}", str(value)) else None
 
 
-def _routing():
+def _page():
     page = _id(os.getenv("META_PAGE_ID"))
-    branch = os.getenv("META_BRANCH_ID", "")
-    if not page or not re.fullmatch(r"[1-9][0-9]{0,8}", branch):
-        raise HTTPException(503, "Meta routing is not configured")
-    return page, int(branch)
+    if not page:
+        raise HTTPException(503, "Meta Page is not configured")
+    return page
+
+
+def _routes():
+    # A single Page can advertise multiple branches. Never guess from the
+    # campaign name or send unrecognised forms to the default branch.
+    try:
+        routes = json.loads(os.getenv("META_FORM_BRANCHES", "{}"))
+    except ValueError:
+        raise LeadError("routing_config") from None
+    if not isinstance(routes, dict) or not routes or not all(
+        _id(form) and type(branch) is int and 0 < branch < 2**31
+        for form, branch in routes.items()
+    ):
+        raise LeadError("routing_config")
+    return routes
 
 
 @router.get(PATH, response_class=PlainTextResponse)
@@ -57,7 +71,7 @@ def verify(request: Request):
     return PlainTextResponse(challenge, headers={"Cache-Control": "no-store"})
 
 
-def _events(payload, page, branch):
+def _events(payload, page):
     if not isinstance(payload, dict) or payload.get("object") != "page" or not isinstance(payload.get("entry"), list):
         raise ValueError
     for entry in payload["entry"]:
@@ -74,22 +88,20 @@ def _events(payload, page, branch):
             lead_id = _id(value["leadgen_id"])
             if not lead_id:
                 raise ValueError
-            yield dict(leadgen_id=lead_id, page_id=page, branch_id=branch,
+            yield dict(leadgen_id=lead_id, page_id=page,
                        form_id=_id(value.get("form_id")), ad_id=_id(value.get("ad_id")),
                        next_attempt=_now())
 
 
 def _enqueue(db, body):
-    page, branch = _routing()
+    page = _page()
     try:
-        events = list(_events(json.loads(body), page, branch))
+        events = list(_events(json.loads(body), page))
     except (ValueError, KeyError, TypeError, AttributeError):
         raise HTTPException(400, "Invalid Page event") from None
     if not events:
         return {"status": "ok"}
     try:
-        if not db.scalar(select(models.Branch.id).filter_by(id=branch, is_active=True)):
-            raise HTTPException(503, "Meta branch unavailable")
         insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
         for event in sorted(events, key=lambda x: x["leadgen_id"]):
             db.execute(insert(Event).values(**event).on_conflict_do_nothing(index_elements=["leadgen_id"]))
@@ -179,23 +191,27 @@ def _contact(data):
     return full[:200] or None, phone or None, email or None, course[:100] or None
 
 
-def _save(db, event, data):
+def _save(db, event, data, routes):
     form = _id(data.get("form_id"))
     if event.form_id and form and event.form_id != form:
         raise LeadError("form_mismatch")
+    event.form_id = event.form_id or form
+    target_branch = routes.get(event.form_id)
+    if not target_branch:
+        raise LeadError("unmapped_form")
     full, phone, email, course = _contact(data)
     # Serialize the phone lookup + insert for distinct events in the same branch.
     branch = db.scalar(select(models.Branch.id).filter_by(
-        id=event.branch_id, is_active=True).with_for_update())
+        id=target_branch, is_active=True).with_for_update())
     if not branch:
         raise LeadError("branch_unavailable")
+    event.branch_id = branch
     db.info[branching.INFO_KEY] = {"branch_id": branch, "bound": True, "user_id": None}
     raw_time = data.get("created_time")
     created = facebook_leads._parse_created_time(raw_time)
     if created and created.tzinfo:
         created = created.astimezone(timezone.utc).replace(tzinfo=None)
-    event.form_id = event.form_id or form
-    label = f"Meta #{event.form_id}" if event.form_id else "Meta Lead Ads"
+    label = f"Meta #{event.form_id}"
     if event.ad_id:
         label += f" · ad #{event.ad_id}"
     capture = models.FacebookLead(
@@ -211,7 +227,7 @@ def _save(db, event, data):
 
 def process_one():
     """Claim one ID with a short lease. A crash leaves it eligible for retry."""
-    page, _ = _routing()
+    page = _page()
     now = _now()
     with SessionLocal.begin() as db:
         event = db.scalar(
@@ -223,17 +239,20 @@ def process_one():
             return False
         event.next_attempt = now + timedelta(minutes=2)
         event.attempts += 1
-        lead_id, attempt = event.leadgen_id, event.attempts
+        lead_id, attempt, form = event.leadgen_id, event.attempts, event.form_id
 
     # Never hold a DB connection open during a Graph request.
     try:
+        routes = _routes()
+        if form and form not in routes:
+            raise LeadError("unmapped_form")
         data = _fetch(lead_id)
         with SessionLocal.begin() as db:
             current = db.scalar(select(Event).where(
                 Event.leadgen_id == lead_id, Event.attempts == attempt,
                 Event.processed_at.is_(None)).with_for_update())
             if current is not None:
-                _save(db, current, data)
+                _save(db, current, data, routes)
         return True
     except LeadError as exc:
         reason = str(exc)
@@ -264,9 +283,10 @@ def start_scheduler():
     if not os.getenv("META_PAGE_ID"):
         return None
     try:
-        _routing()
-    except HTTPException:
-        log.error("Check META_PAGE_ID and META_BRANCH_ID before enabling the worker")
+        _page()
+        _routes()
+    except (HTTPException, LeadError):
+        log.error("Check META_PAGE_ID and META_FORM_BRANCHES before enabling the worker")
         return None
     if not os.getenv("META_PAGE_ACCESS_TOKEN"):
         log.error("META_PAGE_ACCESS_TOKEN missing, queued Meta leads will wait")

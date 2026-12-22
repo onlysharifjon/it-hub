@@ -15,7 +15,7 @@ def upgrade():
         sa.Column("page_id", sa.String(32), nullable=False),
         sa.Column("form_id", sa.String(32)),
         sa.Column("ad_id", sa.String(32)),
-        sa.Column("branch_id", sa.Integer(), sa.ForeignKey("branches.id"), nullable=False),
+        sa.Column("branch_id", sa.Integer(), sa.ForeignKey("branches.id"), nullable=True),
         sa.Column("received_at", sa.DateTime(), nullable=False),
         sa.Column("next_attempt", sa.DateTime()),
         sa.Column("attempts", sa.Integer(), nullable=False),

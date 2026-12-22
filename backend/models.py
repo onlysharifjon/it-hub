@@ -516,7 +516,7 @@ class MetaLeadEvent(Base):
     page_id = Column(String(32), nullable=False)
     form_id = Column(String(32))
     ad_id = Column(String(32))
-    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=True)
     received_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     next_attempt = Column(DateTime, nullable=True, index=True)
     attempts = Column(Integer, nullable=False, default=0)

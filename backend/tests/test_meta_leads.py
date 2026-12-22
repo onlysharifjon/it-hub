@@ -20,7 +20,7 @@ def setup_meta(db, monkeypatch):
         "META_APP_SECRET": "test-secret",
         "META_VERIFY_TOKEN": "test-verify",
         "META_PAGE_ID": "123",
-        "META_BRANCH_ID": "2",
+        "META_FORM_BRANCHES": json.dumps({"999": 2}),
         "META_PAGE_ACCESS_TOKEN": "test-page-token",
         "META_GRAPH_VERSION": "v27.0",
     }.items():
@@ -166,11 +166,58 @@ def test_db_failure_rolls_back_capture(client, db, monkeypatch):
 
 
 def test_unconfigured_or_inactive_branch_never_falls_back(client, db, monkeypatch):
-    monkeypatch.setenv("META_BRANCH_ID", "50")
-    assert send(client, delivery(1)).status_code == 503
-    monkeypatch.delenv("META_BRANCH_ID")
-    assert send(client, delivery(1)).status_code == 503
-    assert not db.query(Event).count()
+    monkeypatch.setenv("META_FORM_BRANCHES", '{"999": 50}')
+    monkeypatch.setattr(httpx, "get", graph_reply)
+    assert send(client, delivery(1)).status_code == 200
+    assert meta_leads.process_one()
+    assert db.get(Event, "1").last_error == "branch_unavailable"
+    monkeypatch.delenv("META_FORM_BRANCHES")
+    assert send(client, delivery(2)).status_code == 200
+    assert meta_leads.process_one()
+    assert db.get(Event, "2").last_error == "routing_config"
+    assert not db.query(models.Lead).count()
+
+
+def test_two_forms_one_page_do_not_mix_branches(client, db, monkeypatch):
+    monkeypatch.setenv("META_FORM_BRANCHES", '{"999": 2, "888": 1}')
+    payload = delivery(1, 2, 3)
+    changes = payload["entry"][0]["changes"]
+    changes[1]["value"]["form_id"] = "888"
+    changes[2]["value"]["form_id"] = "777"
+    assert send(client, payload).status_code == 200
+
+    def fetch(i):
+        assert i != "3"
+        return {"form_id": "999" if i == "1" else "888",
+                "field_data": [{"name": "phone", "values": ["000000001"]}]}
+
+    monkeypatch.setattr(meta_leads, "_fetch", fetch)
+    for _ in range(3):
+        assert meta_leads.process_one()
+    assert db.get(Event, "1").branch_id == 2
+    assert db.get(Event, "2").branch_id == 1
+    pending = db.get(Event, "3")
+    assert pending.last_error == "unmapped_form" and not pending.processed_at
+    assert {lead.branch_id for lead in db.query(models.Lead)} == {1, 2}
+    assert not db.query(models.LeadActivity).filter_by(action="duplicate").count()
+    monkeypatch.setenv("META_FORM_BRANCHES", '{"999": 2, "888": 1, "777": 2}')
+    monkeypatch.setattr(meta_leads, "_fetch", lambda i: {
+        "form_id": "777", "field_data": [{"name": "phone", "values": ["000000003"]}]})
+    pending.next_attempt = datetime.utcnow() - timedelta(seconds=1)
+    db.commit()
+    assert meta_leads.process_one()
+    db.expire_all()
+    assert pending.branch_id == 2 and pending.processed_at
+
+
+def test_form_can_be_resolved_from_graph(client, db, monkeypatch):
+    payload = delivery(20)
+    del payload["entry"][0]["changes"][0]["value"]["form_id"]
+    assert send(client, payload).status_code == 200
+    monkeypatch.setattr(httpx, "get", graph_reply)
+    assert meta_leads.process_one()
+    event = db.get(Event, "20")
+    assert event.branch_id == 2 and event.form_id == "999"
 
 
 def test_legacy_still_uses_distinct_token(client, db):
