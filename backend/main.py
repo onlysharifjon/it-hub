@@ -338,10 +338,16 @@ app.include_router(payment_callbacks_alias_router)
 app.include_router(phone_auth_router)
 parent_errors.install(app)   # /parent/* uchun yagona xato formati + X-Request-ID
 
-# Facebook Lead Ads webhook (Make.com -> /leads/facebook) — alohida paketda
+# Direct Meta Lead Ads and legacy Make webhook share /leads/facebook.
 from .phone_utils import normalize_phone, dedup_key, is_placeholder_phone, format_phone
-from .facebook_leads import router as facebook_leads_router
-app.include_router(facebook_leads_router)
+from . import meta_leads
+app.include_router(meta_leads.router)
+
+
+@_on_startup
+def start_meta_leads():
+    if SCHEDULERS_ENABLED:
+        meta_leads.start_schedulers()
 
 
 # ── Rate limiting (in-memory; single-process pm2 fork) ───────────────────────
